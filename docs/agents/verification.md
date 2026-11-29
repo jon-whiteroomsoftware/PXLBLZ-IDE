@@ -20,7 +20,7 @@ review context. Native approvals retain the policy and reviewer
 facts that authorized their exact ranges; later policy changes do not revoke
 those approvals. Rewrites still require new coverage or supported carry.
 
-`package.json` and `package-lock.json` pin WRSP 1.5.15 (#1282).
+`package.json` and `package-lock.json` pin WRSP 1.5.20 (#1291).
 Runner adoption was delivered in #962. The release-specific sections below
 retain historical adoption evidence. See
 [WRSP 0.5.2 review packet adoption](#wrsp-052-review-packet-adoption-961) for
@@ -76,6 +76,23 @@ laptops may export the same names. Authenticated Playwright refuses a Shows
 worker count above the authenticated worker count before reserving a runtime.
 Its 64-account pool per worker keeps the 360 s reuse window unchanged as the
 worker count grows.
+
+## WRSP 1.5.20 adoption (#1291)
+
+PXLBLZ-IDE adopted 1.5.20 directly from 1.5.15. The release supports the
+Antigravity eng-lead trial grant and adds native Antigravity range reviews
+with budget checks and a commit-summary fallback for oversized ranges.
+In-flight reviews abort when changes to `main` overlap candidate files
+(WRSP #691).
+
+| Field | Value |
+| --- | --- |
+| Release | `@whiteroom/software-process` 1.5.20, tag `v1.5.20` |
+| Source | `58d1a0826b3d` |
+| Tarball | `vendor/whiteroom-software-process-1.5.20.tgz` |
+| SHA256 | `1e57cf17c39f858d6c04427ca3908fc06009d2b3026ea3ccfbe0a4fd911c187f` |
+
+See the [WRSP release proof](http://Agent-Mini.local:8642/files/briefs/707-release-1520/release-proof.md).
 
 ## WRSP 1.5.15 adoption (#1282)
 
