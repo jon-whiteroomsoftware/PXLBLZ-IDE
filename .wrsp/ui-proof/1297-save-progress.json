@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "issue": "1297",
+  "route": "/PXLBLZ-IDE/studio/controllers/save-progress-1297",
+  "operation": "In Chromium on the managed issue runtime as its synthetic user, enabled the Power limit Wrapper and acknowledged nine fake Controller Saves one at a time. Sampled the bar and count on every animation frame through the final receipt, with screenshots at the first write and the held inventory reread after the eighth.",
+  "captures": [
+    ".wrsp/ui-proof/1297-save-progress-start.png",
+    ".wrsp/ui-proof/1297-save-progress-between.png"
+  ],
+  "capturedAtCommit": "81e1797d339966e55bfe050c12dc1637061955b9"
+}
