@@ -229,6 +229,11 @@ rebooted, with two saved Patterns (#1268; raw runs in the issue).
   fire-and-forget and completion-paced. So did 100 IDE-path reconciliation
   Saves in five cycles, with no drift in Save time.
 
+The download measurements above predate the Helper 1.0.3 compiler cache
+(#1295). The first compile on a live socket still downloads the web UI.
+Subsequent compiles can reuse the extracted compiler for the same Controller
+and reported firmware version. This does not change the flash-write protocol.
+
 On 2026-11-24, the same Controller (pb32, firmware 3.70) returned
 `{"ack":1,"saveProgramSourceFile":false}` when two enabled Helper 1.0.2
 copies sent identical `putSourceCode` frames over separate sockets. With one

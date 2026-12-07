@@ -60,7 +60,7 @@ function makeDeviceTransport(
     /** Whether device-wide renderer commands receive the firmware ack. */
     acknowledgeRendererCommands?: boolean
     /** Fields the fake device reports in the websocket settings packet. */
-    settings?: { boardType?: string; chipId?: number; name?: string; pixelCount?: number }
+    settings?: { boardType?: string; chipId?: number; name?: string; pixelCount?: number; ver?: string }
     /** JSON the fake helper returns from `/wifistatus`. Absent means no MAC known. */
     wifiStatus?: { status?: number; ip?: string; ssid?: string; mac?: string }
     /** When set, the fake helper fails `/wifistatus` with this error. */
@@ -544,6 +544,58 @@ describe('ExtensionControllerProvider', () => {
   })
 
   describe('push surface (H10)', () => {
+    afterEach(() => vi.useRealTimers())
+
+    it('scopes compiler reuse to the live socket, device identity, and settings firmware', async () => {
+      const settings = { ver: '3.70' }
+      const d = makeDeviceTransport({ settings })
+      const post = vi.spyOn(d.transport, 'post')
+      const p = testProvider({ transport: d.transport })
+      const deviceId = 'pixelblaze_pb32_665544332211'
+      const target = { ...TARGET, deviceId, firmwareVersion: '3.67' }
+      const scope = () => {
+        const calls = post.mock.calls
+        const msg = calls[calls.length - 1]?.[0]
+        return msg?.type === 'compile' ? msg.compilerScope : undefined
+      }
+      await p.connect(target)
+      await p.compile('no live version')
+      expect(scope()?.firmwareVersion).toBeUndefined()
+
+      await p.getConfig()
+      await p.compile('first')
+      const first = scope()
+      expect(first).toMatchObject({
+        connId: expect.any(String), deviceId, firmwareVersion: '3.70', revision: expect.any(Number),
+      })
+      await p.getConfig()
+      await p.compile('second')
+      expect(scope()).toEqual(first)
+
+      settings.ver = '3.71'
+      await p.getConfig()
+      settings.ver = '3.70'
+      await p.getConfig()
+      await p.compile('returned version')
+      expect(scope()).toMatchObject({ deviceId, firmwareVersion: '3.70' })
+      expect(scope()?.revision).not.toBe(first?.revision)
+
+      settings.ver = ''
+      await p.getConfig()
+      await p.compile('unreported')
+      expect(scope()?.firmwareVersion).toBeUndefined()
+
+      await p.disconnect()
+      const secondId = 'pixelblaze_pb32_112233445566'
+      settings.ver = '3.70'
+      await p.connect({ ...target, deviceId: secondId })
+      await p.getConfig()
+      await p.compile('replacement')
+      expect(scope()).toMatchObject({ deviceId: secondId, firmwareVersion: '3.70' })
+      expect(scope()?.connId).not.toBe(first?.connId)
+      await p.disconnect()
+    })
+
     it('compile round-trips a reqId-keyed request and returns the helper bytecode', async () => {
       const d = makeDeviceTransport({ compileBytecode: new Uint8Array([1, 2, 3, 4]) })
       const p = testProvider({ transport: d.transport })
@@ -566,15 +618,28 @@ describe('ExtensionControllerProvider', () => {
     })
 
     it('compile times out when the helper never answers', async () => {
-      const d = makeDeviceTransport()
-      // Swallow the compile request so no result ever comes back.
-      const orig = d.transport.post
-      d.transport.post = (m) => {
-        if (m.type !== 'compile') orig(m)
-      }
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const d = makeDeviceTransport({ settings: { ver: '3.70' } })
+      const originalPost = d.transport.post
       const p = testProvider({ transport: d.transport, compileTimeoutMs: 10 })
-      await p.connect(TARGET)
-      await expect(p.compile('x')).rejects.toThrow(/timed out/)
+      const connected = p.connect({ ...TARGET, deviceId: 'pixelblaze_pb32_665544332211' })
+      await vi.advanceTimersByTimeAsync(0)
+      await connected
+      await p.getConfig()
+      const revisions: (number | undefined)[] = []
+      d.transport.post = (m) => {
+        if (m.type === 'compile') {
+          revisions.push(m.compilerScope?.revision)
+          if (revisions.length === 1) return
+        }
+        originalPost(m)
+      }
+      const timedOut = expect(p.compile('x')).rejects.toThrow(/timed out/)
+      await vi.advanceTimersByTimeAsync(10)
+      await timedOut
+      await expect(p.compile('retry')).resolves.toEqual(new Uint8Array(8))
+      expect(revisions).toEqual([1, 2])
+      await p.disconnect()
     })
 
     it('pushBytecode sends the save-and-run sequence over the live connection', async () => {

@@ -47,6 +47,13 @@ import { ControllerHelperConflictError } from './controllerHelper'
 // Helpers answer a page broadcast without a request ID. The startup detector,
 // discovery and per-IP providers must share a single broadcast at a time.
 const helperProbes = new WeakMap<RelayTransport, Promise<ControllerHelperAvailability>>()
+let nextCompileId = 0
+
+interface CompilerSession {
+  connId: string
+  firmwareVersion?: string
+  revision: number
+}
 
 /** Reverse a colon/dash/plain MAC string into the byte order used by Pixelblaze
  *  cloud ids. Returns null for malformed input. */
@@ -126,6 +133,7 @@ export class ExtensionControllerProvider implements ControllerProvider {
   private readonly listeners = new Set<(status: ControllerStatus) => void>()
   private conn: PixelblazeConnection | null = null
   private target: ControllerTarget | null = null
+  private compilerSession: CompilerSession | null = null
   private connectionRequest = 0
   private intentionalClose = false
   // True only while we hold a connection we expect to stay up. Gates the close-
@@ -152,7 +160,6 @@ export class ExtensionControllerProvider implements ControllerProvider {
   private readonly getMapTimeoutMs: number
   private readonly getProgramTimeoutMs: number
   private readonly discoverTimeoutMs: number
-  private compileSeq = 0
   private mapSeq = 0
   private programSeq = 0
   private discoverSeq = 0
@@ -377,10 +384,16 @@ export class ExtensionControllerProvider implements ControllerProvider {
    *  a failure means: the initial connect renders it as an error pill, the reconnect
    *  loop keeps `connecting` and reschedules. */
   private async openConnection(target: ControllerTarget): Promise<void> {
+    this.compilerSession = null
     this.setStatus({ kind: 'connecting', target })
+    const compilerSession: CompilerSession = { connId: '', revision: 0 }
     const conn = new PixelblazeConnection({
       host: target.address,
-      webSocketFactory: (url) => new RelayWebSocket(url, this.transport, this.connectTimeoutMs),
+      webSocketFactory: (url) => {
+        const relay = new RelayWebSocket(url, this.transport, this.connectTimeoutMs)
+        compilerSession.connId = relay.connId
+        return relay
+      },
       pingIntervalMs: this.pingIntervalMs,
       requestTimeoutMs: this.requestTimeoutMs,
       connectTimeoutMs: 0, // the relay owns permission-aware socket deadlines
@@ -419,6 +432,7 @@ export class ExtensionControllerProvider implements ControllerProvider {
       await this.waitForCurrentConnection(target)
       return
     }
+    this.compilerSession = compilerSession
     this.setStatus({
       kind: 'connected',
       connectionGeneration,
@@ -519,6 +533,7 @@ export class ExtensionControllerProvider implements ControllerProvider {
   disconnect(): Promise<void> {
     this.connectionRequest += 1
     this.knownActiveBytecode = null
+    this.compilerSession = null
     this.intentionalClose = true
     this.expectConnected = false
     this.target = null
@@ -539,6 +554,16 @@ export class ExtensionControllerProvider implements ControllerProvider {
     // may advance its device-authoritative name.
     if (this.conn === conn && this.target && config.name !== undefined) {
       this.target = { ...this.target, name: config.name }
+    }
+    // Reuse the live settings reads that already run before managed delivery.
+    // A discovery seed can survive a reconnect and is not a cache witness.
+    const session = this.compilerSession
+    if (this.conn === conn && session) {
+      const version = config.firmwareVersion?.trim() || undefined
+      if (session.firmwareVersion !== version) {
+        session.firmwareVersion = version
+        session.revision += 1
+      }
     }
     return config
   }
@@ -760,12 +785,18 @@ export class ExtensionControllerProvider implements ControllerProvider {
   /** Compile pattern source to bytecode helper-side. The device's own compiler can
    *  only be eval'd inside the helper's offscreen-hosted sandboxed iframe (MV3 CSP),
    *  so this is a one-off relay round-trip — post a `compile` request keyed by a
-   *  fresh reqId, resolve on the matching `compile-result`. Needs a live target so
-   *  the helper knows which device to fetch the compiler from; rejects otherwise. */
+   *  fresh reqId, resolve on the matching `compile-result`. The Helper can reuse
+   *  the extracted compiler only with a live socket, recovered identity and
+   *  firmware observed on that socket. */
   compile(source: string): Promise<Uint8Array> {
     const target = this.target
     if (!target) return Promise.reject(new Error('Not connected to a Controller'))
-    const reqId = `compile-${this.compileSeq++}`
+    const reqId = `compile-${nextCompileId++}`
+    const status = this.status
+    const session = status.kind === 'connected' && this.connOrNull() ? this.compilerSession : null
+    const compilerScope = session && status.kind === 'connected'
+      ? { ...session, deviceId: status.controller.deviceId ?? undefined }
+      : undefined
     return new Promise<Uint8Array>((resolve, reject) => {
       let settled = false
       const finish = (fn: () => void) => {
@@ -775,6 +806,12 @@ export class ExtensionControllerProvider implements ControllerProvider {
         this._clearTimeout(timer)
         fn()
       }
+      const fail = (error: string) => finish(() => {
+        // In particular, a page timeout can occur before the Helper notices a
+        // failure. Do not let a late reply or sibling request re-authorize reuse.
+        if (session && session.revision === compilerScope?.revision) session.revision += 1
+        reject(new Error(error))
+      })
       const unsubscribe = this.transport.subscribe((msg) => {
         if (
           msg.source === RELAY_SOURCE &&
@@ -786,12 +823,12 @@ export class ExtensionControllerProvider implements ControllerProvider {
             const bytecode = base64ToBytes(msg.bytecode)
             finish(() => resolve(bytecode))
           } else {
-            finish(() => reject(new Error(msg.error || 'Compile failed in helper')))
+            fail(msg.error || 'Compile failed in helper')
           }
         }
       })
       const timer = this._setTimeout(
-        () => finish(() => reject(new Error('Compile timed out'))),
+        () => fail('Compile timed out'),
         this.compileTimeoutMs,
       )
       this.transport.post({
@@ -801,6 +838,7 @@ export class ExtensionControllerProvider implements ControllerProvider {
         reqId,
         address: target.address,
         patternSrc: source,
+        ...(compilerScope ? { compilerScope } : {}),
       })
     })
   }

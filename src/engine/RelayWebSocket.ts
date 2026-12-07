@@ -80,6 +80,13 @@ export type RelayMessage =
       reqId: string
       address: string
       patternSrc: string
+      // Optional for either version of the page/Helper during a rolling update.
+      compilerScope?: {
+        connId: string
+        deviceId?: string
+        firmwareVersion?: string
+        revision: number
+      }
     }
   // Auto-discovery (H14, issue #206): the cloud discovery service is a plain HTTPS
   // GET of discover.electromage.com/discover (which matches Controllers by the
@@ -230,7 +237,7 @@ export class RelayWebSocket implements WebSocketLike {
   onerror: ((ev: unknown) => void) | null = null
   onmessage: ((ev: { data: unknown }) => void) | null = null
 
-  private readonly connId = `c${nextConnId++}`
+  readonly connId = `c${nextConnId++}`
   private readonly transport: RelayTransport
   private readonly unsubscribe: () => void
   private timer: ReturnType<typeof setTimeout> | null = null

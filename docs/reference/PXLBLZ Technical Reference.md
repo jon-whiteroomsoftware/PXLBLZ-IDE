@@ -923,6 +923,13 @@ the connection watchdog run during that wait. Completion replies carry no
 request id. The connection tracks replies owed to expired waits in order
 until an ordered inventory response puts those writes behind it.
 
+The Controller Helper 1.0.3 caches the extracted compiler for a live socket
+when the IDE knows the Controller's stable identity and has read its firmware
+version from live settings. Run and Save still compile each source in the
+sandbox. Unknown identity or firmware uses a fresh download. A version change
+or compile failure invalidates reuse, and a socket replacement or Helper
+service-worker restart starts cold. Save confirmation and pacing are unchanged.
+
 After flash confirmation, Save can activate the same id. The completed Save
 writes a push record from the exact embedded banner, including artifact hash,
 transform ids, timestamp, and any Show output contract. The editor separately

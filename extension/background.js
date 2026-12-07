@@ -155,11 +155,13 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onMessage.addListener(async (msg) => {
     if (!msg || msg.source !== RELAY_SOURCE || msg.dir !== 'to-helper') return
 
-    // Compile request (#202): correlated by reqId, independent of any socket. The
-    // device's own compiler is fetched, extracted, and eval'd in a sandboxed iframe
-    // (MV3 CSP forbids eval in the SW), then the bytecode crosses back as base64.
+    // Unscoped compiles still work. A matching live socket on this port lets
+    // the IDE reuse the extracted compiler (#1295).
     if (msg.type === 'compile') {
+      const ws = sockets.get(msg.compilerScope?.connId)
+      const compilerSocket = ws && new URL(ws.url).host === msg.address ? ws : undefined
       if (!(await ensureGate(msg.address))) {
+        if (compilerSocket) compilerCache.delete(compilerSocket)
         send({
           source: RELAY_SOURCE,
           dir: 'from-helper',
@@ -170,7 +172,7 @@ chrome.runtime.onConnect.addListener((port) => {
         })
         return
       }
-      handleCompile(msg).then(
+      handleCompile(msg, compilerSocket).then(
         (bytecode) =>
           send({
             source: RELAY_SOURCE,
@@ -379,6 +381,7 @@ chrome.runtime.onConnect.addListener((port) => {
         send({ source: RELAY_SOURCE, dir: 'from-helper', type: 'error', connId: msg.connId, message: 'websocket error' })
       })
       ws.addEventListener('close', (ev) => {
+        compilerCache.delete(ws)
         sockets.delete(msg.connId)
         send({ source: RELAY_SOURCE, dir: 'from-helper', type: 'close', connId: msg.connId, code: ev.code })
       })
@@ -410,6 +413,7 @@ chrome.runtime.onConnect.addListener((port) => {
     for (const attempt of pendingConnections.values()) attempt.abort()
     pendingConnections.clear()
     for (const ws of sockets.values()) {
+      compilerCache.delete(ws)
       try {
         ws.close()
       } catch {
@@ -426,22 +430,53 @@ chrome.runtime.onConnect.addListener((port) => {
 // iframe (hosted by an offscreen doc — the SW can't eval under MV3 CSP), and
 // return the bytecode. Returns a Uint8Array; the caller base64s it for the relay.
 //
-// The extraction helpers below (getSubstring / extractCompiler / v3AdapterV3 /
-// buildCompilerEnv) are a DELIBERATE DUPLICATE of src/engine/compilerExtraction.ts.
+// The extraction helpers below are a DELIBERATE DUPLICATE of
+// src/engine/compilerExtraction.ts.
 // The SW is plain JS outside the Vite bundle and cannot import the tested module,
 // so the two must be kept in sync by hand — that engine module is the tested
 // mirror (its tests pin this logic). Change one, change the other.
 
-async function handleCompile(msg) {
-  const webUI = await fetchWebUI(msg.address)
-  const components = v3AdapterV3(webUI)
-  for (const k of ['hardwareVariant', 'extendedOperators', 'constants', 'compiler']) {
-    if (!components[k]) throw new Error(`compiler extraction miss: ${k} empty — firmware adapter mismatch?`)
+// One environment (not Pattern bytecode) per live socket. The service worker
+// owns it in memory only. A port close, socket replacement, or worker restart
+// cannot carry an old compiler into the next connection.
+const compilerCache = new WeakMap()
+
+async function loadCompilerEnv(address) {
+  const components = v3AdapterV3(await fetchWebUI(address))
+  const [missing] = missingComponents(components)
+  if (missing) throw new Error(`compiler extraction miss: ${missing} empty — firmware adapter mismatch?`)
+  return buildCompilerEnv(components)
+}
+
+async function handleCompile(msg, ws) {
+  const scope = msg.compilerScope
+  const key = ws?.readyState === WebSocket.OPEN
+    && typeof scope?.deviceId === 'string' && scope.deviceId.trim()
+    && typeof scope.firmwareVersion === 'string' && scope.firmwareVersion.trim()
+    && Number.isSafeInteger(scope.revision) && scope.revision >= 0
+    ? JSON.stringify([scope.deviceId, scope.firmwareVersion, scope.revision])
+    : null
+  let entry
+  if (key !== null) {
+    entry = compilerCache.get(ws)
+    if (entry?.key !== key) {
+      entry = { key, environment: loadCompilerEnv(msg.address) }
+      compilerCache.set(ws, entry)
+    }
+  } else if (ws) {
+    compilerCache.delete(ws)
   }
-  const compilerEnv = buildCompilerEnv(components)
-  const result = await compileInSandbox(compilerEnv, msg.patternSrc)
-  if (!result.ok) throw new Error(result.error || 'compile failed')
-  return new Uint8Array(result.bytecode)
+
+  try {
+    const compilerEnv = await (entry?.environment ?? loadCompilerEnv(msg.address))
+    const result = await compileInSandbox(compilerEnv, msg.patternSrc)
+    if (!result?.ok || !Array.isArray(result.bytecode)) throw new Error(result?.error || 'compile failed')
+    return new Uint8Array(result.bytecode)
+  } catch (error) {
+    // A late error from obsolete work must not evict a replacement entry.
+    if (entry && compilerCache.get(ws) === entry) compilerCache.delete(ws)
+    throw error
+  }
 }
 
 // ── map read-back (#205) ─────────────────────────────────────────────────────
@@ -519,7 +554,7 @@ async function handleDiscover() {
 
 // Fetch + gunzip + decode the device web UI (utf-8-sig: strip BOM).
 async function fetchWebUI(ip) {
-  const resp = await fetch(`http://${ip}/index.html.gz`)
+  const resp = await fetch(`http://${ip}/index.html.gz`, { cache: 'no-store' })
   if (!resp.ok) throw new Error(`GET index.html.gz -> ${resp.status}`)
   const gzBuf = await resp.arrayBuffer()
   const stream = new Response(gzBuf).body.pipeThrough(new DecompressionStream('gzip'))
@@ -559,6 +594,16 @@ function v3AdapterV3(webUI) {
       'var constants;' + getSubstring(webUI, '"ESP8266"===hardwareVariant&&', ',[])') + ';',
     compiler: extractCompiler(webUI) + ';',
   }
+}
+
+function missingComponents(c) {
+  const innerEmpty = {
+    hardwareVariant: c.hardwareVariant === 'var ;',
+    extendedOperators: c.extendedOperators === ';',
+    constants: c.constants === 'var constants;;',
+    compiler: c.compiler === ';',
+  }
+  return Object.keys(innerEmpty).filter((k) => innerEmpty[k])
 }
 
 // Assemble the string the sandboxed iframe will eval. NOTE: unlike the Python
