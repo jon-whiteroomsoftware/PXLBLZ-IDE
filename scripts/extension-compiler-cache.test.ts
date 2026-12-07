@@ -3,6 +3,8 @@ import { runInNewContext } from 'node:vm'
 import { gzipSync } from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
 import { buildCompilerEnv, v3AdapterV3 } from '../src/engine/compilerExtraction'
+import { ExtensionControllerProvider } from '../src/engine/ExtensionControllerProvider'
+import type { RelayMessage, RelayTransport } from '../src/engine/RelayWebSocket'
 
 const worker = readFileSync(new URL('../extension/background.js', import.meta.url), 'utf8')
 const source = 'pblz-relay'
@@ -74,13 +76,39 @@ function helper() {
   let next = 0
   const awaiting = new Map<string, (message: Reply) => void>()
   const opened = new Map<string, (message: Reply) => void>()
+  const listeners = new Set<(message: RelayMessage) => void>()
+  const socketUrls: string[] = []
+  const deliver = (message: RelayMessage) => listeners.forEach((listener) => listener(message))
+  const transport: RelayTransport = {
+    post(message) {
+      // The real content script handles detection without opening a Worker port.
+      if (message.type === 'detect') {
+        queueMicrotask(() => deliver({ source, dir: 'from-helper', type: 'detect-ack' }))
+      } else {
+        portMessage.emit(message)
+      }
+    },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+  }
 
   class Socket extends EventTarget {
     static readonly OPEN = 1
     readyState = Socket.OPEN
     constructor(readonly url: string) {
       super()
+      socketUrls.push(url)
       queueMicrotask(() => this.dispatchEvent(new Event('open')))
+    }
+    send(text: string) {
+      if (!JSON.parse(text).getConfig) return
+      // The provider learns firmware through the actual settings/sequencer
+      // replies, not a discovery seed or test-injected compiler scope.
+      for (const reply of [{ brightness: 0.4, ver: '3.70' }, { activeProgram: { activeProgramId: 'fixture' } }]) {
+        queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(reply) })))
+      }
     }
     close() {
       this.readyState = 3
@@ -105,7 +133,8 @@ function helper() {
     name: source,
     onMessage: portMessage,
     onDisconnect: portDisconnect,
-    postMessage(message: Reply) {
+    postMessage(message: RelayMessage) {
+      deliver(message)
       if (message.type === 'compile-result' && message.reqId) {
         const send = awaiting.get(message.reqId)
         awaiting.delete(message.reqId)
@@ -121,10 +150,10 @@ function helper() {
   })
   const post = (fields: object) => portMessage.emit({ source, dir: 'to-helper', ...fields })
   return {
-    downloads, sandbox, permissions, popup,
+    downloads, sandbox, permissions, popup, transport, socketUrls,
     connect: (connId: string, address = addressA) => new Promise<Reply>((resolve) => {
       opened.set(connId, resolve)
-      post({ type: 'connect', connId, url: `ws://${address}/ws` })
+      post({ type: 'connect', connId, url: `ws://${address}:81` })
     }),
     close: (connId: string) => post({ type: 'close', connId }),
     compile: (seq: number, compilerScope?: Scope, address = addressA) => new Promise<Reply>((resolve) => {
@@ -140,6 +169,25 @@ function helper() {
 const a = { connId: 'c-a', deviceId: 'device-a', firmwareVersion: '3.70', revision: 1 }
 
 describe('Helper compiler cache', () => {
+  it('reuses one compiler for nine sources through the real provider and port-81 socket', async () => {
+    const h = helper()
+    const provider = new ExtensionControllerProvider({
+      transport: h.transport, detectTimeoutMs: 0, pingIntervalMs: 0, livenessTimeoutMs: 0,
+    })
+    await provider.connect({ address: addressA, deviceId: 'pixelblaze_pb32_665544332211' })
+    try {
+      expect(h.socketUrls).toEqual([`ws://${addressA}:81`])
+      for (let i = 0; i < 9; i++) {
+        expect(await provider.getConfig()).toMatchObject({ firmwareVersion: '3.70' })
+        expect(await provider.compile(String(i))).toEqual(new Uint8Array([1, i]))
+      }
+      expect(h.downloads).toHaveBeenCalledExactlyOnceWith(`http://${addressA}/index.html.gz`, { cache: 'no-store' })
+      expect(h.sandbox).toHaveBeenCalledTimes(9)
+    } finally {
+      await provider.disconnect()
+    }
+  })
+
   it('downloads once for nine distinct compiles on one Controller and compiles each source', async () => {
     const h = helper()
     await h.connect(a.connId)
@@ -191,6 +239,33 @@ describe('Helper compiler cache', () => {
     expect(h.downloads).toHaveBeenCalledTimes(10)
   })
 
+  it('matches normalized hostnames and the HTTP default port independently of WS :81', async () => {
+    const h = helper()
+    await h.connect(a.connId, 'controller.local')
+    expect(await h.compile(0, a, 'CONTROLLER.LOCAL:80')).toMatchObject({ bytecode: 'AQA=' })
+    expect(await h.compile(1, a, 'controller.local')).toMatchObject({ bytecode: 'AQE=' })
+    expect(h.downloads).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    addressB,
+    `${addressA}:81`,
+    `${addressA}:8080`,
+    `ftp://${addressA}`,
+    `user@${addressA}`,
+    `${addressA}/path`,
+    `${addressA}#fragment`,
+    `${addressA}\n`,
+  ])('does not read from or replace the warm socket cache for %j', async (address) => {
+    const h = helper()
+    await h.connect(a.connId)
+    expect(await h.compile(0, a)).toMatchObject({ bytecode: 'AQA=' })
+    h.downloads.mockResolvedValueOnce(gzipped(webUI(2)))
+    expect(await h.compile(1, a, address)).toMatchObject({ bytecode: 'AgE=' })
+    expect(await h.compile(2, a)).toMatchObject({ bytecode: 'AQI=' })
+    expect(h.downloads).toHaveBeenCalledTimes(2)
+  })
+
   it.each([
     ['a different identity', { ...a, deviceId: 'device-b' }],
     ['a different firmware version', { ...a, firmwareVersion: '3.71' }],
@@ -217,6 +292,10 @@ describe('Helper compiler cache', () => {
     expect(h.popup).toHaveBeenCalledTimes(1)
     expect(h.downloads).toHaveBeenCalledTimes(1)
     expect(h.sandbox).toHaveBeenCalledTimes(1)
+    h.permissions.mockResolvedValue(true)
+    h.downloads.mockResolvedValueOnce(gzipped(webUI(2)))
+    expect(await h.compile(1, a)).toMatchObject({ bytecode: 'AgE=' })
+    expect(h.downloads).toHaveBeenCalledTimes(2)
   })
 
   it('evicts on HTTP, extraction, and warm compile failures without masking the errors', async () => {

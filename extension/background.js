@@ -93,6 +93,19 @@ function hostOf(addressOrUrl) {
   }
 }
 
+function matchesCompilerHost(socketUrl, address) {
+  // The HTTP compiler endpoint uses port 80 even though the Controller's WS
+  // listens on 81. Admit only a bare HTTP authority, not a URL or an alternate
+  // HTTP port that could serve a different compiler on the same hostname.
+  if (typeof address !== 'string' || !/^(?:[\w.-]+|\[[\da-f:.]+\])(?::\d+)?$/i.test(address)) return false
+  try {
+    const http = new URL(`http://${address}`)
+    return http.port === '' && http.hostname === new URL(socketUrl).hostname
+  } catch {
+    return false
+  }
+}
+
 // Open the popup (best-effort — openPopup can no-op on some Chrome versions, in
 // which case the page-side "permission-needed" hint tells the user to click the
 // toolbar icon) and wait for the grant or a decline.
@@ -159,7 +172,7 @@ chrome.runtime.onConnect.addListener((port) => {
     // the IDE reuse the extracted compiler (#1295).
     if (msg.type === 'compile') {
       const ws = sockets.get(msg.compilerScope?.connId)
-      const compilerSocket = ws && new URL(ws.url).host === msg.address ? ws : undefined
+      const compilerSocket = ws && matchesCompilerHost(ws.url, msg.address) ? ws : undefined
       if (!(await ensureGate(msg.address))) {
         if (compilerSocket) compilerCache.delete(compilerSocket)
         send({
