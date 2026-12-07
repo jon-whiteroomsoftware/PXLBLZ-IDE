@@ -36,6 +36,10 @@ const programs = [
   { id: 'pxbForeignPattern', name: 'Other Pattern', binding: null, source: 'export function render(i) { rgb(0.1, 0.9, 0.8) }' },
 ]
 const managed = programs.slice(0, 2)
+const progressPrograms = Array.from({ length: 9 }, (_, index) => ({
+  id: `pxbProgressSave0${index + 1}`, name: `Progress Pattern ${index + 1}`, binding: `progress-${index + 1}`,
+  source: 'export function render(i) { rgb(0.9, i/pixelCount, 0.2) }',
+}))
 const [first, second] = managed.map(({ id }) => id)
 const programIds = programs.map(({ id }) => id)
 const savedProgramData = Object.fromEntries(programs.map(({ id, name, source }) => [
@@ -105,11 +109,7 @@ async function connectFixture(page: Page) {
 
 test('nine-Pattern refresh progress survives every save and receipt reread (#1297)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 950 })
-  const managedPrograms = Array.from({ length: 9 }, (_, index) => ({
-    id: `pxbProgressSave0${index + 1}`, name: `Progress Pattern ${index + 1}`, binding: `progress-${index + 1}`,
-    source: 'export function render(i) { rgb(0.9, i/pixelCount, 0.2) }',
-  }))
-  await seed(page, { ...profile, id: 'save-progress-1297' }, [...managedPrograms, programs[3]])
+  await seed(page, { ...profile, id: 'save-progress-1297' }, [...progressPrograms, programs[3]])
   await connectFixture(page)
   const pane = page.getByTestId('controller-saved-programs-pane')
   const settled = '9 of 9 up to date'
@@ -117,7 +117,7 @@ test('nine-Pattern refresh progress survives every save and receipt reread (#129
 
   // Hold the rereads after the eighth and ninth receipts. The old count falls
   // to 0 of 1 at the first boundary and the bar vanishes at the second.
-  const total = managedPrograms.length
+  const total = progressPrograms.length
   let receipts = 0
   const rereads = [total - 1, total].map((receipt) => {
     let release!: () => void
@@ -141,7 +141,7 @@ test('nine-Pattern refresh progress survives every save and receipt reread (#129
 
   await relay(page, 'holdSaves')
   await page.getByRole('switch', { name: 'Power limit', exact: true }).check()
-  await expect.poll(() => relay(page, 'waitingSaveIds')).toEqual([managedPrograms[0].id])
+  await expect.poll(() => relay(page, 'waitingSaveIds')).toEqual([progressPrograms[0].id])
   const sampler = await pane.evaluateHandle((element) => {
     const frames: Array<{ text: string; barVisible: boolean }> = []
     let animation = 0
@@ -161,7 +161,7 @@ test('nine-Pattern refresh progress survives every save and receipt reread (#129
       await pane.getByText('Updating 0 of 9', { exact: true }).scrollIntoViewIfNeeded()
       await page.screenshot({ path: `${proof}/1297-save-progress-start.png`, animations: 'disabled' })
     }
-    for (const [index, program] of managedPrograms.entries()) {
+    for (const [index, program] of progressPrograms.entries()) {
       await expect.poll(() => relay(page, 'waitingSaveIds')).toEqual([program.id])
       await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
       await relay(page, 'acknowledgeSave')
@@ -194,6 +194,35 @@ test('nine-Pattern refresh progress survives every save and receipt reread (#129
     for (const { release } of rereads) release()
     await sampler.dispose()
   }
+})
+
+test('retry probe shows stale inventory instead of the completed nine-Pattern plan (#1297)', async ({ page }) => {
+  test.setTimeout(50_000)
+  await page.setViewportSize({ width: 1440, height: 950 })
+  await seed(page, { ...profile, id: 'save-progress-retry-1297' }, [...progressPrograms, programs[3]])
+  await connectFixture(page)
+  const pane = page.getByTestId('controller-saved-programs-pane')
+  const ready = pane.getByText('9 of 9 up to date', { exact: true })
+  const cap = page.getByRole('switch', { name: 'Power limit', exact: true })
+  await expect(ready).toBeVisible()
+  await relay(page, 'holdSaves')
+  await cap.check()
+  await expect.poll(() => relay(page, 'waitingSaveIds')).toEqual([progressPrograms[0].id])
+  await relay(page, 'releaseSaves')
+  await expect(ready).toBeVisible()
+
+  await relay(page, 'dropProgramLists')
+  await cap.uncheck()
+  await expect(pane.getByText('Controller not responding', { exact: true })).toBeVisible()
+  await expect(pane.getByText(/Retrying in \d+ s/)).toBeVisible()
+
+  await expect(pane.getByRole('button', { name: 'Pause', exact: true })).toBeVisible()
+  const bar = pane.locator('[aria-label="Managed Pattern refresh progress"]')
+  await expect(bar).toBeVisible()
+  expect(await bar.textContent()).toContain('0 current, 9 to push again')
+  await expect(pane.getByText('Updating 0 of 9', { exact: true })).toBeVisible()
+  const proof = process.env.PXLBLZ_1297_RETRY_UI_PROOF_DIR
+  if (proof) await page.screenshot({ path: `${proof}/1297-retry-progress.png`, animations: 'disabled' })
 })
 
 for (const width of [1440, 641]) {

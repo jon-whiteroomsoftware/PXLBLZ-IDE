@@ -189,6 +189,8 @@ export interface ControllerReconciliationProgram {
 
 export interface ControllerReconciliationState {
   phase: 'idle' | 'pending' | 'running' | 'current' | 'attention' | 'not-responding'
+  /** The displayed counters belong to a captured plan, not a retry probe. */
+  planCaptured?: true
   paused?: boolean
   restarted?: boolean
   retryAt?: number
@@ -800,6 +802,7 @@ export const useControllerStore = create<ControllerConnectionState>()(
       ) => setReconciliation(profileId, (state) => ({
         ...state,
         phase,
+        planCaptured: phase === 'current' ? state.planCaptured : undefined,
         retryAt,
         restarted: phase === 'running' ? state.restarted : undefined,
       }))
@@ -1029,6 +1032,7 @@ export const useControllerStore = create<ControllerConnectionState>()(
         setReconciliation(profileId, (state) => ({
           ...state,
           ...(plan.jobs.length > 0 ? { phase: 'running' } : {}),
+          planCaptured: true,
           managedCount: plan.managedCount,
           unmanagedCount: plan.unmanaged.length,
           completedCount: plan.current.length,

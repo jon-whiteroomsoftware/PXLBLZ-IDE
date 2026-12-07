@@ -264,7 +264,9 @@ function ManagedPatternReconciliation({
   const phase = reconciliation?.phase ?? 'idle'
   // Every Save receipt invalidates the inventory's freshness read. That read
   // still owns the rows, but the captured plan owns progress until it settles.
-  const pass = connected && (phase === 'running' || settlingPass) ? reconciliation : undefined
+  const pass = connected && reconciliation?.planCaptured && (phase === 'running' || settlingPass)
+    ? reconciliation
+    : undefined
   const summary = summarizeControllerSavedPatternStatuses(pass
     ? Object.fromEntries(pass.programs.map(({ programId, state }) => [programId, state]))
     : statuses)
@@ -1081,9 +1083,10 @@ export function ControllerSavedProgramsPane({ profile }: { profile: ControllerPr
   // for a pass seen on this live connection. Later rereads use row freshness.
   const liveSession = liveIp ? `${profile.id}:${liveIp}:${liveEpoch}` : undefined
   const [progressSession, setProgressSession] = useState<string>()
-  const settlingPass = reconciliation?.phase === 'current' && readStatus === 'loading'
+  const capturedPhase = reconciliation?.planCaptured ? reconciliation.phase : undefined
+  const settlingPass = capturedPhase === 'current' && readStatus === 'loading'
     && progressSession === liveSession
-  const nextProgressSession = reconciliation?.phase === 'running' || settlingPass ? liveSession : undefined
+  const nextProgressSession = capturedPhase === 'running' || settlingPass ? liveSession : undefined
   if (nextProgressSession !== progressSession) setProgressSession(nextProgressSession)
   const activeProgramId = configSourceIp === liveIp ? panelActiveProgramId : undefined
   // A Run failure and the running marker must never contradict each other
@@ -1215,7 +1218,7 @@ export function ControllerSavedProgramsPane({ profile }: { profile: ControllerPr
     programId: program.programId,
     kind: program.sourceKind,
   })]))
-  // One status projection for the rows and the aggregate summary (#874): a
+  // One freshness projection for the rows and inventory summary (#874): a
   // completed reconciliation snapshot never outranks the rows' fresh comparison.
   const savedPatternStatuses = resolveControllerSavedPatternStatuses(
     programs.owned,

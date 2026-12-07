@@ -544,6 +544,42 @@ describe('managed Controller reconciliation ownership (#1268)', () => {
     expect(fake.saved.map(({ opts }) => opts.id)).toEqual(outcome === 'success' ? ['MANAGED1', 'MANAGED2'] : ['MANAGED1'])
   })
 
+  it.each(['empty', 'completed'] as const)('does not give an automatic probe a %s progress plan (#1297)', async (snapshot) => {
+    const fake = await fixture()
+    if (snapshot === 'completed') {
+      await store().reconcileControllerProfile(profileId)
+      enableSlowMo(fake)
+    }
+    const retainedCount = snapshot === 'completed' ? 2 : 0
+    const probe = deferred<typeof fake.programs>()
+    const list = vi.spyOn(fake, 'listPrograms')
+      .mockRejectedValueOnce(timeout())
+      .mockImplementationOnce(() => probe.promise)
+    const firstSave = deferred<void>()
+    const save = fake.saveProgram.bind(fake)
+    vi.spyOn(fake, 'saveProgram').mockImplementationOnce(async (...args) => {
+      await firstSave.promise
+      return save(...args)
+    })
+
+    await store().reconcileControllerProfile(profileId)
+    expect(state()).toMatchObject({ phase: 'not-responding', completedCount: retainedCount })
+    await vi.advanceTimersByTimeAsync(retryDelay)
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(state()).toMatchObject({ phase: 'running', completedCount: retainedCount, managedCount: retainedCount })
+    expect(state().planCaptured).not.toBe(true)
+    expect(fake.saved).toHaveLength(retainedCount)
+
+    probe.resolve(fake.programs)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state()).toMatchObject({ phase: 'running', planCaptured: true, completedCount: 0, managedCount: 2 })
+
+    firstSave.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state()).toMatchObject({ phase: 'current', completedCount: 2 })
+    expect(fake.saved.map(({ opts }) => opts.id).slice(retainedCount)).toEqual(['MANAGED1', 'MANAGED2'])
+  })
+
   it('uses the last of two durable edits in one pending run and writes nothing on a repeat', async () => {
     const fake = await fixture()
     let durable = profile

@@ -2283,6 +2283,7 @@ describe('ControllerProfilePage', () => {
       controllerReconciliations: {
         'ctrl-1': {
           phase: 'running',
+          planCaptured: true,
           managedCount: 3,
           unmanagedCount: 2,
           completedCount: 1,
@@ -2329,7 +2330,7 @@ describe('ControllerProfilePage', () => {
     const setPass = (completedCount: number, phase: 'running' | 'current' = 'running') => useControllerStore.setState({
       controllerReconciliations: {
         [profile.id]: {
-          phase, managedCount: 9, unmanagedCount: 0, completedCount,
+          phase, planCaptured: true, managedCount: 9, unmanagedCount: 0, completedCount,
           programs: programs.map(({ id, name }, index) => ({
             programId: id, bindingKey: id, name,
             state: index < completedCount ? 'current' : index === completedCount ? 'updating' : 'queued',
@@ -2371,6 +2372,45 @@ describe('ControllerProfilePage', () => {
     await act(async () => { await setPushRecords({ [ip]: records }) })
     expect(screen.queryByLabelText('Managed Pattern refresh progress')).not.toBeInTheDocument()
     await act(async () => { reread.resolve({ [ip]: records }) })
+  })
+
+  it.each(['empty', 'completed'] as const)('uses stale inventory rows while a retry probes with a %s snapshot (#1297)', async (snapshot) => {
+    const profile = seedProfile()
+    const programs = Array.from({ length: 9 }, (_, index) => ({ id: `DEV${index}`, name: `Pattern ${index}` }))
+    usePatternStore.setState({
+      patternsLoaded: true,
+      userPatterns: programs.map(({ id, name }) => ({
+        id, name, src: 'export function render(i) { rgb(0, 0.5, 0.5) }', controls: {}, updatedAt: 1,
+      })),
+    })
+    renderLiveProgramInventory(profile, {
+      storageId: `retry-probe-${snapshot}`,
+      programs,
+      bindings: Object.fromEntries(programs.map(({ id }) => [id, id])),
+      pushRecords: Object.fromEntries(programs.map(({ id, name }) => [id, {
+        name, transforms: [], artifactHash: id, stampedAt: '2026-08-16T00:00:00.000Z',
+        profileSignature: controllerProfileArtifactSignature(profile, id, { mapDim: null }),
+      }])),
+    })
+    expect(await screen.findAllByLabelText(statusDotName.stale)).toHaveLength(9)
+
+    const retainedCount = snapshot === 'completed' ? programs.length : 0
+    act(() => useControllerStore.setState({
+      controllerReconciliations: {
+        [profile.id]: {
+          phase: 'running',
+          managedCount: retainedCount,
+          unmanagedCount: 0,
+          completedCount: retainedCount,
+          programs: programs.slice(0, retainedCount).map(({ id, name }) => ({
+            programId: id, bindingKey: id, name, state: 'current',
+          })),
+        },
+      },
+    }))
+
+    expect(screen.getByText('Updating 0 of 9')).toBeVisible()
+    expect(screen.getByLabelText('Managed Pattern refresh progress')).toHaveTextContent('0 current, 9 to push again')
   })
 
   it('counts waiting work offline and keeps the progress line visible at rest', () => {
@@ -2690,6 +2730,7 @@ describe('ControllerProfilePage', () => {
       controllerReconciliations: {
         'ctrl-1': {
           phase: 'running',
+          planCaptured: true,
           managedCount: 1,
           unmanagedCount: 0,
           completedCount: 0,
@@ -2852,6 +2893,7 @@ describe('ControllerProfilePage', () => {
         controllerReconciliations: {
           [profile.id]: {
             phase: 'running',
+            planCaptured: true,
             managedCount: 3,
             unmanagedCount: 0,
             completedCount: 0,
