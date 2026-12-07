@@ -2308,6 +2308,71 @@ describe('ControllerProfilePage', () => {
     expect(useControllerStore.getState().controllerReconciliations[profile.id].paused).toBe(true)
   })
 
+  it('keeps the running pass on the same bar while receipt freshness is reread (#1297)', async () => {
+    const profile = seedProfile()
+    const programs = Array.from({ length: 9 }, (_, index) => ({ id: `DEV${index}`, name: `Pattern ${index}` }))
+    const source = 'export function render(i) { rgb(0, 0.5, 0.5) }'
+    usePatternStore.setState({
+      patternsLoaded: true,
+      userPatterns: programs.map(({ id, name }) => ({ id, name, src: source, controls: {}, updatedAt: 1 })),
+    })
+    const bindings = Object.fromEntries(programs.map(({ id }) => [id, id]))
+    const records = Object.fromEntries(programs.map(({ id, name }) => [id, {
+      name, transforms: [], artifactHash: id, stampedAt: '2026-08-16T00:00:00.000Z',
+      profileSignature: controllerProfileArtifactSignature(profile, id, { mapDim: 2 }),
+    }]))
+    renderLiveProgramInventory(profile, {
+      storageId: 'running-refresh-receipt', programs, bindings, pushRecords: records,
+    })
+    expect(await screen.findByText('9 of 9 up to date')).toBeVisible()
+
+    const setPass = (completedCount: number, phase: 'running' | 'current' = 'running') => useControllerStore.setState({
+      controllerReconciliations: {
+        [profile.id]: {
+          phase, managedCount: 9, unmanagedCount: 0, completedCount,
+          programs: programs.map(({ id, name }, index) => ({
+            programId: id, bindingKey: id, name,
+            state: index < completedCount ? 'current' : index === completedCount ? 'updating' : 'queued',
+          })),
+        },
+      },
+    })
+    act(() => setPass(0))
+    const bar = screen.getByLabelText('Managed Pattern refresh progress')
+    expect(screen.getByText('Updating 0 of 9')).toBeVisible()
+
+    const ip = '192.168.8.224'
+    let reread = deferred<ControllerPushRecords>()
+    setControllerMetadataStorage({
+      ...demoControllerMetadataStorage,
+      id: 'running-refresh-held-receipt',
+      getControllerBindings: async () => ({ [ip]: bindings }),
+      getPushRecords: () => reread.promise,
+    })
+    await act(async () => {
+      await setPushRecords({ [ip]: records })
+      setPass(8)
+    })
+    expect(screen.queryByLabelText(statusDotName.current)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Managed Pattern refresh progress')).toBe(bar)
+    expect(screen.getByText('Updating 8 of 9')).toBeVisible()
+    expect(bar).toHaveTextContent('8 current, 0 to push again, 1 updating, 0 queued, 0 failed')
+
+    act(() => setPass(9, 'current'))
+    expect(screen.getByLabelText('Managed Pattern refresh progress')).toBe(bar)
+    expect(screen.getByText('Updating 9 of 9')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /^Pause$/ })).not.toBeInTheDocument()
+
+    await act(async () => { reread.resolve({ [ip]: records }) })
+    expect(screen.getByText('9 of 9 up to date')).toBeVisible()
+    expect(screen.queryByLabelText('Managed Pattern refresh progress')).not.toBeInTheDocument()
+
+    reread = deferred<ControllerPushRecords>()
+    await act(async () => { await setPushRecords({ [ip]: records }) })
+    expect(screen.queryByLabelText('Managed Pattern refresh progress')).not.toBeInTheDocument()
+    await act(async () => { reread.resolve({ [ip]: records }) })
+  })
+
   it('counts waiting work offline and keeps the progress line visible at rest', () => {
     const profile = seedProfile()
     useControllerProfileStore.setState({ profiles: [profile] })
@@ -2748,7 +2813,7 @@ describe('ControllerProfilePage', () => {
       useControllerStore.setState({
         controllerReconciliations: {
           [profile.id]: {
-            phase: 'running',
+            phase: 'current',
             managedCount: 3,
             unmanagedCount: 0,
             completedCount: 3,
@@ -2763,7 +2828,7 @@ describe('ControllerProfilePage', () => {
       })
     })
     const summary = () => screen.getByLabelText('Managed Pattern refresh progress')
-    expect(summary()).toHaveTextContent('3 current, 0 to push again, 0 updating, 0 queued, 0 failed')
+    expect(screen.getByText('3 of 3 up to date')).toBeVisible()
 
     // A code-affecting profile edit moves every row to Push again; the summary
     // must say the same on the very same render, not after the queue catches up.
@@ -2779,7 +2844,7 @@ describe('ControllerProfilePage', () => {
     })
     expect(screen.getAllByLabelText(statusDotName.stale)).toHaveLength(3)
     expect(screen.queryByLabelText(statusDotName.current)).not.toBeInTheDocument()
-    expect(summary()).toHaveTextContent('0 current, 3 to push again, 0 updating, 0 queued, 0 failed')
+    expect(screen.getByText('0 of 3 up to date')).toBeVisible()
 
     // Once the reconciliation queues and syncs, rows and summary move together.
     act(() => {

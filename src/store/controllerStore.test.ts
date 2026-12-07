@@ -503,6 +503,47 @@ describe('managed Controller reconciliation ownership (#1268)', () => {
     return { requested, secondJobProfile }
   }
 
+  it.each(['success', 'timeout'] as const)('keeps pass counters at job boundaries and on %s (#1297)', async (outcome) => {
+    const fake = await fixture()
+    const { requested, secondJobProfile } = holdSecondJob()
+    const entered = [deferred<void>(), deferred<void>()]
+    const reply = [deferred<void>(), deferred<void>()]
+    const save = fake.saveProgram.bind(fake)
+    let writes = 0
+    fake.saveProgram = async (...args) => {
+      const index = writes++
+      entered[index].resolve()
+      await reply[index].promise
+      if (index === 1 && outcome === 'timeout') throw timeout()
+      return save(...args)
+    }
+    const progress = () => ({
+      phase: state().phase,
+      completed: state().completedCount,
+      total: state().managedCount,
+      jobs: state().programs.map(({ state }) => state),
+    })
+
+    const pass = store().reconcileControllerProfile(profileId)
+    await entered[0].promise
+    expect(progress()).toEqual({ phase: 'running', completed: 0, total: 2, jobs: ['updating', 'queued'] })
+
+    reply[0].resolve()
+    await requested.promise
+    expect(progress()).toEqual({ phase: 'running', completed: 1, total: 2, jobs: ['current', 'queued'] })
+
+    secondJobProfile.resolve([profile])
+    await entered[1].promise
+    expect(progress()).toEqual({ phase: 'running', completed: 1, total: 2, jobs: ['current', 'updating'] })
+
+    reply[1].resolve()
+    await pass
+    expect(progress()).toEqual(outcome === 'success'
+      ? { phase: 'current', completed: 2, total: 2, jobs: ['current', 'current'] }
+      : { phase: 'not-responding', completed: 1, total: 2, jobs: ['current', 'queued'] })
+    expect(fake.saved.map(({ opts }) => opts.id)).toEqual(outcome === 'success' ? ['MANAGED1', 'MANAGED2'] : ['MANAGED1'])
+  })
+
   it('uses the last of two durable edits in one pending run and writes nothing on a repeat', async () => {
     const fake = await fixture()
     let durable = profile

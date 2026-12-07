@@ -103,6 +103,99 @@ async function connectFixture(page: Page) {
   await expect(page.getByTestId('controller-pill')).toHaveAttribute('data-phase', 'live')
 }
 
+test('nine-Pattern refresh progress survives every save and receipt reread (#1297)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 950 })
+  const managedPrograms = Array.from({ length: 9 }, (_, index) => ({
+    id: `pxbProgressSave0${index + 1}`, name: `Progress Pattern ${index + 1}`, binding: `progress-${index + 1}`,
+    source: 'export function render(i) { rgb(0.9, i/pixelCount, 0.2) }',
+  }))
+  await seed(page, { ...profile, id: 'save-progress-1297' }, [...managedPrograms, programs[3]])
+  await connectFixture(page)
+  const pane = page.getByTestId('controller-saved-programs-pane')
+  const settled = '9 of 9 up to date'
+  await expect(pane.getByText(settled, { exact: true })).toBeVisible()
+
+  // Hold the rereads after the eighth and ninth receipts. The old count falls
+  // to 0 of 1 at the first boundary and the bar vanishes at the second.
+  const total = managedPrograms.length
+  let receipts = 0
+  const rereads = [total - 1, total].map((receipt) => {
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => { release = resolve })
+    return { receipt, pending, release, blocked: false }
+  })
+  await page.route('**/api/controller-metadata/controller-push-records', async (route) => {
+    if (route.request().method() === 'PUT') {
+      const response = await route.fetch()
+      receipts += 1
+      await route.fulfill({ response })
+    } else {
+      const reread = rereads.find(({ receipt }) => receipt === receipts)
+      if (reread) {
+        reread.blocked = true
+        await reread.pending
+      }
+      await route.continue()
+    }
+  })
+
+  await relay(page, 'holdSaves')
+  await page.getByRole('switch', { name: 'Power limit', exact: true }).check()
+  await expect.poll(() => relay(page, 'waitingSaveIds')).toEqual([managedPrograms[0].id])
+  const sampler = await pane.evaluateHandle((element) => {
+    const frames: Array<{ text: string; barVisible: boolean }> = []
+    let animation = 0
+    const sample = () => {
+      const bar = element.querySelector('[aria-label="Managed Pattern refresh progress"]')
+      const text = element.querySelector('[aria-live="polite"]')?.textContent?.trim() ?? ''
+      const barVisible = Boolean(bar?.getClientRects().length && getComputedStyle(bar).visibility === 'visible')
+      frames.push({ text, barVisible })
+      animation = requestAnimationFrame(sample)
+    }
+    sample()
+    return { frames, stop: () => cancelAnimationFrame(animation) }
+  })
+  const proof = process.env.PXLBLZ_1297_UI_PROOF_DIR
+  try {
+    if (proof) {
+      await pane.getByText('Updating 0 of 9', { exact: true }).scrollIntoViewIfNeeded()
+      await page.screenshot({ path: `${proof}/1297-save-progress-start.png`, animations: 'disabled' })
+    }
+    for (const [index, program] of managedPrograms.entries()) {
+      await expect.poll(() => relay(page, 'waitingSaveIds')).toEqual([program.id])
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+      await relay(page, 'acknowledgeSave')
+      const reread = rereads.find(({ receipt }) => receipt === index + 1)
+      if (reread) {
+        await expect.poll(() => reread.blocked).toBe(true)
+        await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+        if (proof && index === total - 2) {
+          await pane.getByText('Updating 8 of 9', { exact: true }).scrollIntoViewIfNeeded()
+          await page.screenshot({ path: `${proof}/1297-save-progress-between.png`, animations: 'disabled' })
+        }
+        reread.release()
+      }
+    }
+    await expect(pane.getByText(settled, { exact: true })).toBeVisible()
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+    const frames = await sampler.evaluate(({ frames, stop }) => {
+      stop()
+      return frames
+    })
+    const firstSettled = frames.findIndex(({ text }) => text === settled)
+    expect(firstSettled).toBeGreaterThan(0)
+    const running = frames.slice(0, firstSettled)
+    expect([...new Set(running.filter(({ barVisible, text }) => !barVisible || !/^Updating \d+ of 9$/.test(text))
+      .map(({ text, barVisible }) => `${barVisible ? 'visible' : 'hidden'}: ${text}`))]).toEqual([])
+    const counts = running.map(({ text }) => Number(/^Updating (\d+)/.exec(text)![1]))
+    expect(counts).toEqual([...counts].sort((a, b) => a - b))
+    expect([...new Set(counts)]).toEqual(Array.from({ length: total + 1 }, (_, index) => index))
+  } finally {
+    for (const { release } of rereads) release()
+    await sampler.dispose()
+  }
+})
+
 for (const width of [1440, 641]) {
   test(`Controller pill marks refresh attention at ${width}px (#1287)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 950 })

@@ -245,6 +245,7 @@ function ManagedPatternReconciliation({
   profile,
   connected,
   reconciliation,
+  settlingPass,
   statuses,
   onPause,
   onResume,
@@ -253,26 +254,33 @@ function ManagedPatternReconciliation({
   profile: ControllerProfile
   connected: boolean
   reconciliation?: ControllerReconciliationState
+  settlingPass: boolean
   /** The same per-program status projection the inventory rows render (#874). */
   statuses: Readonly<Record<string, ControllerSavedPatternStatus>>
   onPause: () => void
   onResume: () => void
   onRetry: () => void
 }) {
-  const summary = summarizeControllerSavedPatternStatuses(statuses)
-  const { current, stale, updating, queued, failed, unmanaged } = summary
-  const total = summary.total - unmanaged
-  const waiting = total - current
   const phase = reconciliation?.phase ?? 'idle'
+  // Every Save receipt invalidates the inventory's freshness read. That read
+  // still owns the rows, but the captured plan owns progress until it settles.
+  const pass = connected && (phase === 'running' || settlingPass) ? reconciliation : undefined
+  const summary = summarizeControllerSavedPatternStatuses(pass
+    ? Object.fromEntries(pass.programs.map(({ programId, state }) => [programId, state]))
+    : statuses)
+  const { stale, updating, queued, failed, unmanaged } = summary
+  const current = pass?.completedCount ?? summary.current
+  const total = pass?.managedCount ?? summary.total - unmanaged
+  const waiting = total - current
   const stalled = phase === 'not-responding'
   const offline = !connected
   const paused = connected && reconciliation?.paused === true && updating === 0
   const running = connected && phase === 'running' && !paused
-  const showProgress = (offline && waiting > 0) || running || paused || phase === 'attention' || stalled
+  const showProgress = (offline && waiting > 0) || running || settlingPass || paused || phase === 'attention' || stalled
   let progress = `${current} of ${total} up to date`
   if (offline) progress = `${waiting} waiting for ${profile.name}`
   else if (paused && waiting > 0) progress = `Paused at ${current} of ${total}`
-  else if (running) progress = `Updating ${current} of ${total}${reconciliation?.restarted ? ' · restarted' : ''}`
+  else if (running || settlingPass) progress = `Updating ${current} of ${total}${reconciliation?.restarted ? ' · restarted' : ''}`
   const retryAt = stalled ? reconciliation?.retryAt : undefined
   const [retryClock, setRetryClock] = useState(() => Date.now())
   useEffect(() => {
@@ -1069,6 +1077,14 @@ export function ControllerSavedProgramsPane({ profile }: { profile: ControllerPr
       : savedProgramsRead.phase === 'failed'
         ? 'error'
         : 'ready'
+  // Keep the final pass frame through its pending inventory handoff, only
+  // for a pass seen on this live connection. Later rereads use row freshness.
+  const liveSession = liveIp ? `${profile.id}:${liveIp}:${liveEpoch}` : undefined
+  const [progressSession, setProgressSession] = useState<string>()
+  const settlingPass = reconciliation?.phase === 'current' && readStatus === 'loading'
+    && progressSession === liveSession
+  const nextProgressSession = reconciliation?.phase === 'running' || settlingPass ? liveSession : undefined
+  if (nextProgressSession !== progressSession) setProgressSession(nextProgressSession)
   const activeProgramId = configSourceIp === liveIp ? panelActiveProgramId : undefined
   // A Run failure and the running marker must never contradict each other
   // (#877): once the Controller reports the failed row running, the activation
@@ -1598,6 +1614,7 @@ export function ControllerSavedProgramsPane({ profile }: { profile: ControllerPr
             profile={profile}
             connected={liveIp !== undefined}
             reconciliation={reconciliation}
+            settlingPass={settlingPass}
             statuses={managedStatuses}
             onPause={() => pauseReconciliation(profile.id)}
             onResume={() => resumeReconciliation(profile.id)}
