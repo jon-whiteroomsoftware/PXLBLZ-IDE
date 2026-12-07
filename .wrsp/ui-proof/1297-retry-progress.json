@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "issue": "1297",
+  "route": "/PXLBLZ-IDE/studio/controllers/save-progress-retry-1297",
+  "operation": "On the managed issue runtime in Chromium as its synthetic user, completed a nine-Pattern refresh with the fake Controller, then changed Power limit while dropping program-list replies. Captured the scheduled retry before a new plan could be read, showing Updating 0 of 9 and the nine stale inventory rows.",
+  "captures": [
+    ".wrsp/ui-proof/1297-retry-progress.png"
+  ],
+  "capturedAtCommit": "74ac40f0d71d133cf28cf5d6e8e7f1fa81a2c17c"
+}
