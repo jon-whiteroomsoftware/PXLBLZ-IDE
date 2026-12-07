@@ -350,7 +350,7 @@ for (const fidelity of modes) {
       for (const delta of deltas) expect(wrapped.frame(delta)).toEqual(base.frame(delta))
     })
 
-    it.each([[0, 0.5], [0.01, 0.5], [0.25, 0.5], [0.5, 1], [1, 0.25]])('matches existing playback at amounts %s / %s', (amount, dreamy) => {
+    it.each([[0.25, 0.5], [0.5, 1], [1, 0.25]])('matches existing fixed-step playback at amounts %s / %s', (amount, dreamy) => {
       const source = `var t = 0
 export function beforeRender(d) { t = time(0.029) }
 export function render(i) { rgb(t, i/4, 0.3) }`
@@ -360,6 +360,19 @@ export function render(i) { rgb(t, i/4, 0.3) }`
       const wrapped = directFrames(wrapperArtifact(source, both), fidelity)
       wrapped.set('sliderSlowMo', amount)
       wrapped.set('sliderDreamy', dreamy)
+      for (const delta of deltas) expect(wrapped.frame(delta)).toEqual(legacy.frame(delta))
+    })
+
+    it.each([0, 0.01])('preserves delta-driven bypass with Dreamy active at Slow-mo amount %s', (amount) => {
+      const source = `var t = 0
+export function beforeRender(d) { t += d / 1000 }
+export function render(i) { rgb(1 - t, i/4, 0.3) }`
+      const legacy = directFrames(bundleWithPasses(source, {}, [
+        { kind: 'slowmo', pixelCount: points.length, settings: { position: 1 - amount, dreamy: 0.5 } },
+      ]), fidelity)
+      const wrapped = directFrames(wrapperArtifact(source, both), fidelity)
+      wrapped.set('sliderSlowMo', amount)
+      wrapped.set('sliderDreamy', 0.5)
       for (const delta of deltas) expect(wrapped.frame(delta)).toEqual(legacy.frame(delta))
     })
 

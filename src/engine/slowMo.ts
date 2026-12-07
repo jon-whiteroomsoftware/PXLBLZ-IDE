@@ -269,20 +269,18 @@ function emitWrapperSource(
   ${apply}` : ''
   const sampleInputs = sampleInput(`${p}inS`, slowMoInput, `${p}position = 1-${p}v`)
     + sampleInput(`${p}inD`, dreamyInput, `${p}driveDreamy(${p}v)`)
-  const nativeClockFlag = preview ? '' : `var ${p}nativeTime = 1\n${coldDreamy && slowMo
-    ? `var ${p}slowNativeTime = 1, ${p}combinedNativeTime = 1\n` : ''}`
+  const nativeClockState = preview ? '' : `var ${p}nativeTime = 1, ${p}subMs = 0\n`
   const nativeClockRead = preview ? '' : `if (${p}nativeTime) return time(interval); `
   const slowMoPrelude = slowMo ? `var ${p}T = 0, ${p}acc = 0, ${p}f = 0, ${p}cap = 0
 ${preview ? `var ${p}rate = 1\n` : ''}var ${p}bypass = 0, ${p}wasBypass = 0, ${p}refresh = 0
 ${speedControl}
 var ${p}ar = array(pixelCount), ${p}ag = array(pixelCount), ${p}ab = array(pixelCount)
 var ${p}br = array(pixelCount), ${p}bg = array(pixelCount), ${p}bb = array(pixelCount)
-${nativeClockFlag}function ${p}time(interval) { ${nativeClockRead}return (${p}T % interval) / interval }` : ''
+${nativeClockState}function ${p}time(interval) { ${nativeClockRead}return (${p}T % interval) / interval }` : ''
   const coldHistory = coldDreamy ? `
 var ${p}nativeOutput = ${slowMo ? 0 : 1}, ${p}dreamPrimed = 0
 function ${p}selectOutput() {
-  ${p}nativeOutput = ${slowMo ? `${p}bypass && ` : ''}${p}decay == 0${slowMo
-    ? `\n  ${p}nativeTime = ${p}decay == 0 ? ${p}slowNativeTime : ${p}combinedNativeTime` : ''}
+  ${p}nativeOutput = ${slowMo ? `${p}bypass && ` : ''}${p}decay == 0
 }
 ${dreamyInput ? `function ${p}driveDreamy(v)` : `export function ${PATTERN_WRAPPER_CONTROLS.dreamy.exportName}(v)`} {
   var wasOff = ${p}decay == 0
@@ -313,17 +311,19 @@ ${sampleVars}${slowMoPrelude}
 ${dreamyPrelude}
 var ${slowMo ? `${p}phase = 0, ` : ''}${p}r = 0, ${p}g = 0, ${p}b = 0
 ${emitColorCapture(p, nativeOutput, preview)}`
-  // Track the two clock policies separately. A near-full-speed amount can
-  // keep Slow-mo bypassed while engaging the combined clock for active Dreamy.
-  const enterSlowClock = preview ? '' : coldDreamy ? `
-  if (!${p}bypass) ${p}slowNativeTime = 0
-  if (${p}position < 1 || ${p}decay > 0) ${p}combinedNativeTime = 0
-  ${p}selectOutput()` : `\n  if (!${p}bypass) ${p}nativeTime = 0`
   const rate = `pow(2,-4*(1-${p}position))`
   const selectBypass = `if (${p}position >= 0.97) ${p}bypass = 1
-  else if (${p}position < 0.94) ${p}bypass = 0${enterSlowClock}`
+  else if (${p}position < 0.94) ${p}bypass = 0`
+  // The firmware 3.69 compiler reads the 2^-16 decimal literal as zero.
+  // Divide by two representable factors, with sub-ms carry to avoid losing a
+  // fraction on every live frame. Add the carry after the first division so
+  // even a maximum representable delta cannot overflow. Preview is unchanged.
+  const liveClock = preview ? `${p}T += delta * 0.0000152587890625` : `var ${p}fraction = delta % 1
+    var ${p}sum = ${p}subMs + ${p}fraction
+    ${p}subMs = ${p}sum % 1
+    ${p}T += ((delta - ${p}fraction) / 256 + (${p}sum - ${p}subMs) / 256) / 256`
   const liveStep = `
-    ${p}T += delta * 0.0000152587890625
+    ${liveClock}
     if (${p}T >= 16384) ${p}T -= 16384
     ${p}in_beforeRender(delta)`
   const fixedStep = (indent: string) => `if (${p}phase == 0) { ${p}in_beforeRender(0); ${p}cap = 1 }
@@ -332,7 +332,7 @@ ${indent}  ${p}acc += delta * ${preview ? `${p}rate` : rate}
 ${indent}  var ${p}n = 0
 ${indent}  while (${p}acc >= 16 && ${p}n < 4) {
 ${indent}    ${p}acc -= 16
-${indent}    ${p}T += 16 * 0.0000152587890625
+${indent}    ${p}T += ${preview ? '16 * 0.0000152587890625' : '16 / 256 / 256'}
 ${indent}    if (${p}T >= 16384) ${p}T -= 16384
 ${indent}    ${p}in_beforeRender(16); ${p}n += 1
 ${indent}  }
@@ -353,6 +353,7 @@ ${indent}}`
   ${p}f = ${p}acc / 16`
   const advanceNativeSlowMo = `
   ${selectBypass}
+  ${p}nativeTime = ${p}bypass${coldDreamy ? `\n  ${p}selectOutput()` : ''}
   if (${p}bypass) {${liveStep}
   } else {
     ${fixedStep('    ')}

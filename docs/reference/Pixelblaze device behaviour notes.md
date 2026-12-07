@@ -159,6 +159,21 @@ Speed”, `sliderSlowMo` as “Slow Mo”, and `sliderPxlblzSlowMo` as “Pxlblz
 Slow Mo”. `sliderDreamy` and `sliderPxlblzDreamy` appeared as “Dreamy”
 and “Pxlblz Dreamy”. [#1273](https://github.com/jon-whiteroomsoftware/PXLBLZ-IDE/issues/1273)
 
+## Firmware 3.69 can compile a one-step clock literal to zero
+
+On Bike Lights running 3.69, the firmware compiler produced identical bytecode
+for `0.0000152587890625` (2^-16, one 16.16 step) and `0`. Slow-mo used that
+literal to advance its clock, so Patterns driven by `time()` could freeze
+while those driven by `delta` kept moving. Import provenance and the installed
+3D map did not cause the freeze.
+
+The delivered Wrapper now scales elapsed milliseconds with two divisions by
+`256` and carries fractional milliseconds between live frames. Fixed steps
+still advance 16 ms each. Bypass reads native `time()` again, even after
+fixed-step playback and while Dreamy is active. This does not require a
+firmware update. See [#1294](https://github.com/jon-whiteroomsoftware/PXLBLZ-IDE/issues/1294)
+and the [Primer's 3.67 literal-parsing note](Pixelblaze%20Ecosystem%20Primer.md#5-numbers-are-1616-fixed-point).
+
 ## Saved slider values survive an in-place Pattern rewrite
 
 On the bench pb32 with firmware 3.70, overwriting an inactive saved Pattern
