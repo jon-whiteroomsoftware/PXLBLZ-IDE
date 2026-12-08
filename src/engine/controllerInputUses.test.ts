@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   controllerUseDetailText,
+  describeControllerInputChipsAndBindings,
   describeControllerInputUses,
   type ControllerInputCorrection,
   type ControllerInputUse,
 } from './controllerInputUses'
 import {
   validateControllerProfile,
+  globalInputUsesOverriddenBy,
   type ControllerProfile,
   type GlobalTransform,
 } from './controllerProfile'
@@ -65,6 +67,48 @@ function applyCorrection(
 }
 
 describe('describeControllerInputUses', () => {
+  it('projects chips by numeric pin and diagnoses bindings separately', () => {
+    const base = profileWith()
+    const [input] = base.inputs
+    const profile = profileWith({
+      inputs: [
+        { ...input, id: 'idle', pin: 39 },
+        { ...input, id: 'dream', pin: 35 },
+        { ...input, id: 'slow', pin: 34 },
+        input,
+        { ...input, id: 'local', pin: 36 },
+      ],
+      globalTransforms: [
+        brightnessTransform(),
+        { id: 'slow-mo', type: 'slow-mo', enabled: true, inputId: 'slow' },
+        { id: 'dreamy', type: 'dreamy', enabled: true, inputId: 'dream' },
+      ],
+      patternBindings: ['pot0', 'slow', 'local'].map((inputId) => ({
+        id: inputId,
+        inputId,
+        patternId: 'wash',
+        target: { kind: 'assign-variable', name: 'gain', min: 1, max: inputId === 'slow' ? 0 : 2 },
+      })),
+    })
+    const original = structuredClone(profile)
+    const view = describeControllerInputChipsAndBindings(profile)
+    expect(view.inputs).toEqual([
+      { inputId: 'pot0', pin: 'IO33', used: true, issues: [] },
+      { inputId: 'slow', pin: 'IO34', used: true, issues: [] },
+      { inputId: 'dream', pin: 'IO35', used: true, issues: [] },
+      { inputId: 'local', pin: 'IO36', used: true, issues: [] },
+      { inputId: 'idle', pin: 'IO39', used: false, issues: [] },
+    ])
+    for (const binding of profile.patternBindings) {
+      expect(view.bindings.get(binding.id)?.overrides).toEqual(globalInputUsesOverriddenBy(profile, binding))
+    }
+    expect(view.bindings.get('slow')?.issues).toEqual([
+      expect.objectContaining({ path: 'patternBindings.slow.target' }),
+    ])
+    expect(view.profileIssues).toEqual([])
+    expect(profile).toEqual(original)
+  })
+
   it('describes the physical definition of every input without mutating the profile', () => {
     const profile = profileWith()
     const before = structuredClone(profile)

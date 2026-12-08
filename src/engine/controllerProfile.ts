@@ -171,7 +171,7 @@ export interface PatternBinding {
 
 /** Each enabled profile-wide use of an input, keyed by input ID. A valid
  * profile lists at most one use per input. */
-function globalInputUses(profile: ControllerProfile): Map<string, Set<GlobalInputUse>> {
+export function globalInputUses(profile: ControllerProfile): Map<string, Set<GlobalInputUse>> {
   const uses = new Map<string, Set<GlobalInputUse>>()
   for (const transform of profile.globalTransforms) {
     if (!transform.enabled) continue

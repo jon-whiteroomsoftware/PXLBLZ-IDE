@@ -2,10 +2,12 @@ import {
   analogPinsForBoard,
   availableAnalogPins,
   controllerInputPinLabel,
+  globalInputUses,
   validateControllerProfile,
   type ControllerInput,
   type ControllerProfile,
   type ControllerProfileValidationIssue,
+  type GlobalInputUse,
   type PatternBinding,
 } from './controllerProfile'
 
@@ -62,6 +64,41 @@ export interface ControllerInputIssue {
   path: string
   message: string
   correction: ControllerInputCorrection | null
+}
+
+export interface ControllerInputChip {
+  inputId: string
+  pin: string
+  used: boolean
+  issues: ControllerInputIssue[]
+}
+
+interface ControllerBindingPresentation {
+  overrides: GlobalInputUse[]
+  issues: ControllerProfileValidationIssue[]
+}
+
+export function describeControllerInputChipsAndBindings(profile: ControllerProfile) {
+  const globalUses = globalInputUses(profile)
+  const usedIds = new Set([...globalUses.keys(), ...profile.patternBindings.map(({ inputId }) => inputId)])
+  const inputs: ControllerInputChip[] = [...profile.inputs]
+    .sort((left, right) => left.pin - right.pin)
+    .map(({ id, pin }) => ({ inputId: id, pin: controllerInputPinLabel(pin), used: usedIds.has(id), issues: [] }))
+  const bindings = new Map<string, ControllerBindingPresentation>(
+    profile.patternBindings.map(({ id, inputId }) => [id, { overrides: [...(globalUses.get(inputId) ?? [])], issues: [] }]),
+  )
+  const profileIssues: ControllerProfileValidationIssue[] = []
+  for (const issue of validateControllerProfile(profile).errors) {
+    const inputId = /^inputs\.(.+)\.(?:pin|signal|smoothing|fallback)$/.exec(issue.path)?.[1]
+      ?? (issue.path.startsWith('inputs.') ? issue.path.slice('inputs.'.length) : undefined)
+    const input = inputs.find((chip) => chip.inputId === inputId)
+    const bindingId = /^patternBindings\.(.+)\.(?:inputId|target(?:\.quantize)?)$/.exec(issue.path)?.[1]
+    const binding = bindingId === undefined ? undefined : bindings.get(bindingId)
+    if (input) input.issues.push({ ...issue, correction: correctionFor(issue.path, profile, input.inputId) })
+    else if (binding) binding.issues.push(issue)
+    else profileIssues.push(issue)
+  }
+  return { inputs, bindings, profileIssues }
 }
 
 export interface ControllerInputPresentation {
