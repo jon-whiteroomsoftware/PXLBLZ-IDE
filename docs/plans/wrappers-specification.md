@@ -256,12 +256,16 @@ change folded into the run, and "n waiting for <Controller>" while offline. A
 run can be paused and resumed. A pause lasts for the browser session and is
 not stored in the profile.
 
-Each group shows one set of pills for the Wrappers carried by its saved
-artifacts, with no counts. A row shows a tag only where it differs, for a skip
-or a Pattern binding. Hover or keyboard focus reveals the skip reason. The
-Wrapper row no longer carries the skipped count. A group pill dims while its
-Wrapper is being removed and drops out when the last affected Pattern is
-rewritten ([decision 42](https://github.com/jon-whiteroomsoftware/PXLBLZ-IDE/issues/1235#issuecomment-7521611642)).
+Each group shows one pill per Wrapper its saved programs carry, in this
+order: `slow-mo`, `dreamy`, `bright`, `power`. Pills have no counts. Saved
+program records determine which pills are present. The current profile only
+dims a pill whose Wrapper was turned off, even offline, until the last
+program carrying it is rewritten
+([decision 42](https://github.com/jon-whiteroomsoftware/PXLBLZ-IDE/issues/1235#issuecomment-7521611642)).
+Pattern rows show only differences: a binding such as `IO36 → sliderSpeed`
+or a tag such as `slow-mo skipped` or `dreamy skipped`. Hover or keyboard
+focus reveals the skip reason. The Wrapper row no longer carries the
+skipped count.
 
 The Shows group carries one line while Slow-mo or Dreamy is on: "Shows keep
 their own timing: no Slow-mo or Dreamy." It names only the Wrappers that are
