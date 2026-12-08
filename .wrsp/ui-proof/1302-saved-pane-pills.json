@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "issue": "1302",
+  "route": "/PXLBLZ-IDE/studio/controllers/wrapper-tags-1277",
+  "operation": "In authenticated Chromium with the Controller transport double, reconcile nine Patterns, hover and focus a skipped reason, and inspect a binding and separate Show pills at 1440 and 641 px. Confirm the first Save of a held run, turn Slow-mo off while offline, reconnect and hold the final removal Save before checking no pills remain, then check that the 420 px pane exposes an actionable row.",
+  "captures": [
+    ".wrsp/ui-proof/1302-1440-at-rest.png",
+    ".wrsp/ui-proof/1302-1440-differences.png",
+    ".wrsp/ui-proof/1302-1440-no-wrappers.png",
+    ".wrsp/ui-proof/1302-1440-removing.png",
+    ".wrsp/ui-proof/1302-1440-rewriting.png",
+    ".wrsp/ui-proof/1302-1440-skip-focus.png",
+    ".wrsp/ui-proof/1302-1440-skip-hover.png",
+    ".wrsp/ui-proof/1302-420-differences.png",
+    ".wrsp/ui-proof/1302-641-at-rest.png",
+    ".wrsp/ui-proof/1302-641-differences.png",
+    ".wrsp/ui-proof/1302-641-no-wrappers.png",
+    ".wrsp/ui-proof/1302-641-offline-removal.png",
+    ".wrsp/ui-proof/1302-641-removing.png",
+    ".wrsp/ui-proof/1302-641-rewriting.png",
+    ".wrsp/ui-proof/1302-641-skip-focus.png",
+    ".wrsp/ui-proof/1302-641-skip-hover.png"
+  ],
+  "capturedAtCommit": "68d5a1b2fe38a7a6afa53959e703f95ec8c472bd"
+}
