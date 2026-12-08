@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "issue": "1300",
+  "route": "/PXLBLZ-IDE/studio/controllers/rewrites-1274",
+  "operation": "Repository Playwright opened the authenticated Controller profile at 1440 and 420 pixels, captured the empty profile and aligned two-input rows, then used ArrowRight to take IO34 from Slow-mo for Dreamy with focus retained. The transport double held the Save during takeover and read the rewritten programs back; at 420 pixels, the route also showed all five input choices with no horizontal overflow.",
+  "captures": [
+    ".wrsp/ui-proof/1300-1440-new.png",
+    ".wrsp/ui-proof/1300-1440-takeover-keyboard.png",
+    ".wrsp/ui-proof/1300-1440-two-inputs.png",
+    ".wrsp/ui-proof/1300-420-five-inputs.png",
+    ".wrsp/ui-proof/1300-420-new.png",
+    ".wrsp/ui-proof/1300-420-takeover-keyboard.png",
+    ".wrsp/ui-proof/1300-420-two-inputs.png"
+  ],
+  "capturedAtCommit": "c6a20fb97cb1fa612d623e188179f50923f41063"
+}
