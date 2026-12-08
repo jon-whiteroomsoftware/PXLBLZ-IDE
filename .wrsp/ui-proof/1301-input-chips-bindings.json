@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "issue": "1301",
+  "route": "/PXLBLZ-IDE/studio/controllers/rewrites-1274",
+  "operation": "In authenticated Chromium at 1440 and 420 CSS pixels, started with no inputs, opened the free-pin picker, added five pins, opened IO34 tuning, and bound Aurora's exported slider to the Slow-mo pin to show no slow-mo. On /PXLBLZ-IDE/studio/controllers/pin-correction-1299 at both widths, opened the invalid IO25 chip and exercised its Move to IO34 repair.",
+  "captures": [
+    ".wrsp/ui-proof/1301-1440-empty.png",
+    ".wrsp/ui-proof/1301-1440-picker.png",
+    ".wrsp/ui-proof/1301-1440-tuning.png",
+    ".wrsp/ui-proof/1301-1440-binding.png",
+    ".wrsp/ui-proof/1301-1440-repair.png",
+    ".wrsp/ui-proof/1301-420-empty.png",
+    ".wrsp/ui-proof/1301-420-picker.png",
+    ".wrsp/ui-proof/1301-420-tuning.png",
+    ".wrsp/ui-proof/1301-420-binding.png",
+    ".wrsp/ui-proof/1301-420-repair.png"
+  ],
+  "capturedAtCommit": "b9b97830b2d0d5f146402a02d103d9906a532a5a"
+}
