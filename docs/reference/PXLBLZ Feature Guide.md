@@ -343,14 +343,14 @@ hardware knowledge lives:
   heading, with one update line above the **Patterns** and **Shows** groups.
   **Other Patterns** lists the remaining programs. The running row has a green
   marker, and managed rows show whether the copy on the device is current, stale,
-  syncing, queued, or failed. Each managed row carries a tag for every
-  Wrapper and input use saved into it: slow-mo, dreamy, power, bright, and
-  one tag per input bound to the Pattern, such as "IO36 → sliderSpeed". A
-  Wrapper that was skipped for that Pattern shows as a greyed tag; hover or
-  keyboard focus shows why, for example "Skipped: not enough memory. Needs
-  2,340 array words, 512 free." or "Skipped: this Pattern's code can't take
-  a Wrapper." The Shows group names any enabled timing Wrappers that Shows
-  bypass. Shows can carry Power limit and Brightness tags. **Run**
+  syncing, queued, or failed. Pills below each group name the Wrappers its
+  saved programs carry: **slow-mo**, **dreamy**, **bright**, and **power**.
+  Turning a Wrapper off dims its pill, even after disconnecting, until the
+  last program carrying it is rewritten. Pattern rows show only differences:
+  a binding such as "IO36 → sliderSpeed" or a tag such as **slow-mo skipped**.
+  Hover or focus the skipped tag to read why. Shows can carry **bright** and
+  **power**, and the Shows group still names any enabled timing Wrappers that
+  Shows bypass. **Run**
   runs the saved Pattern now without changing the startup Pattern or opening
   anything in Studio. **Delete**
   removes a saved Pattern that is not running, after a confirmation; deleting

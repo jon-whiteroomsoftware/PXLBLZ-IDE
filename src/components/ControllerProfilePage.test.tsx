@@ -724,10 +724,12 @@ describe('ControllerProfilePage', () => {
     expect(within(statusSort).getByTestId('controller-status-sort-target')).toBeInTheDocument()
     expect(screen.getByTitle(/Program id DEV1/)).toHaveTextContent('Twinkle')
     expect(screen.getByLabelText('Running now')).toBeInTheDocument()
-    // Saved-row tags read the stored record (#1277): transforms, then bindings.
-    const twinkleTags = within(managed).getByText('power').parentElement!
+    // Group pills and row differences both use the stored receipt.
+    expect(within(screen.getByRole('region', { name: 'Patterns (1)' })).getAllByRole('listitem')
+      .map((pill) => pill.firstElementChild?.textContent)).toEqual(['bright', 'power'])
+    const twinkleTags = within(managed).getByText('IO36 → setSpeed').parentElement!
     expect(Array.from(twinkleTags.children, (tag) => tag.textContent)).toEqual([
-      'power', 'bright', 'IO36 → setSpeed', expect.stringMatching(/^IO39 → /),
+      'IO36 → setSpeed', expect.stringMatching(/^IO39 → /),
     ])
 
     const runningRun = screen.getByRole('button', { name: 'Run Twinkle on the Controller' })

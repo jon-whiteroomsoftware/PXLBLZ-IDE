@@ -8,7 +8,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { controlIcon, inlineIcon } from '@/components/iconScale'
-import { WrapperTags } from '@/components/WrapperTag'
+import { SavedWrapperPills, WrapperTags } from '@/components/WrapperTag'
 import { Button } from '@/components/ui/button'
 import { DisabledReasonTip } from '@/components/ui/disabled-reason'
 import { IDE_MICROTYPE } from '@/components/ui/ideMicrotype'
@@ -57,7 +57,7 @@ import {
   type ControllerSavedProgramRow,
   type ControllerSavedProgramsView,
 } from '@/engine/controllerSavedPrograms'
-import { describeWrapperTags, savedRowDomId, showsTimingLine, type WrapperTagModel } from '@/engine/controllerWrapperTags'
+import { describeSavedWrapperGroup, savedRowDomId, showsTimingLine, type WrapperTagEvidence } from '@/engine/controllerWrapperTags'
 import { artifactHash } from '@/engine/artifactStamp'
 import {
   createSavedProgramPatternRecord,
@@ -80,6 +80,7 @@ import { useShowStore } from '@/store/showStore'
 import { useRouterStore } from '@/store/routerStore'
 import {
   controllerSavedProgramsReadKey,
+  type ControllerSavedProgramsRead,
   useControllerSavedProgramsLiveStore,
 } from '@/store/controllerSavedProgramsLiveStore'
 
@@ -601,7 +602,8 @@ function SavedProgramRowActions({
   const deleteReasonId = useId()
   const deleteBlocked = deleteDisabledReason !== null
   return (
-    <span className={selecting ? 'inline-flex items-center justify-end gap-0.5' : actionClusterClass}>
+    <span className={selecting ? 'inline-flex items-center justify-end gap-0.5'
+      : `${actionClusterClass}${program.kind === 'owned' ? ' [@media(hover:none)]:opacity-100' : ''}`}>
       <button
         type="button"
         className={iconButtonClass}
@@ -688,12 +690,15 @@ function SortableTableHead({
   )
 }
 
+type SavedProgramGroup = ControllerSavedProgramRow['sourceKind']
+type SavedWrapperGroups = Record<SavedProgramGroup, ReturnType<typeof describeSavedWrapperGroup>>
+
 function SavedProgramsInventory({
   status,
   programs,
   managedProgress,
   profile,
-  tagsByProgramId,
+  wrapperGroups,
   statuses,
   hasSnapshot,
   activeProgramId,
@@ -720,8 +725,7 @@ function SavedProgramsInventory({
   programs: ControllerSavedProgramsView
   managedProgress: ReactNode
   profile: ControllerProfile
-  /** Tags per owned program id, read from its stored push record (#1277). */
-  tagsByProgramId: Readonly<Record<string, readonly WrapperTagModel[]>>
+  wrapperGroups: SavedWrapperGroups
   /** Effective status per program id, shared with the aggregate summary (#874). */
   statuses: Readonly<Record<string, ControllerSavedPatternStatus>>
   hasSnapshot: boolean
@@ -749,8 +753,14 @@ function SavedProgramsInventory({
     field: 'pattern',
     direction: 'ascending',
   })
+  const groupHeadingId = useId()
   const presentedPrograms = sortControllerSavedPrograms(programs, sort, statuses)
   const showInventory = status === 'ready' || (status === 'loading' && hasSnapshot)
+  const showCachedPills = !showInventory && (status === 'offline' || status === 'loading')
+    && (wrapperGroups.pattern.pills.length > 0 || wrapperGroups.show.pills.length > 0)
+  const ownedCount = showCachedPills
+    ? wrapperGroups.pattern.differencesByProgramId.size + wrapperGroups.show.differencesByProgramId.size
+    : presentedPrograms.owned.length
   const statusFor = (program: ControllerSavedProgramRow): ControllerSavedPatternStatus => (
     statuses[program.programId] ?? program.freshness
   )
@@ -800,15 +810,19 @@ function SavedProgramsInventory({
         onChange={() => onToggle(program.programId)} />
     </td>
   )
-  const ownedGroup = (sourceKind: ControllerSavedProgramRow['sourceKind']) => {
-    const rows = presentedPrograms.owned.filter((program) => program.sourceKind === sourceKind)
+  const ownedGroup = (sourceKind: SavedProgramGroup) => {
+    const { pills, differencesByProgramId } = wrapperGroups[sourceKind]
+    if (!showInventory && pills.length === 0) return null
+    const rows = showInventory ? presentedPrograms.owned.filter((program) => program.sourceKind === sourceKind) : []
     const label = sourceKind === 'pattern' ? 'Pattern' : 'Show'
     const timingLine = sourceKind === 'show' ? showsTimingLine(profile, rows.length) : null
+    const headingId = `${groupHeadingId}-${sourceKind}`
     return (
-      <section className="mt-3">
-        <h3 className="mb-1.5 font-mono text-xs font-medium text-zinc-300">
-          {label}s <span className="text-zinc-500">({rows.length})</span>
+      <section className="mt-3" aria-labelledby={headingId}>
+        <h3 id={headingId} className="mb-1.5 font-mono text-xs font-medium text-zinc-300">
+          {label}s <span className="text-zinc-500">({differencesByProgramId.size})</span>
         </h3>
+        <SavedWrapperPills pills={pills} />
         {timingLine && <p className="mb-2 text-xs text-zinc-500">{timingLine}</p>}
         {rows.length > 0 && <table className={tableClass} aria-label={`${label}s`}>
           <colgroup>
@@ -836,6 +850,7 @@ function SavedProgramsInventory({
           </thead>
           <tbody>
             {rows.map((program) => {
+              const differences = differencesByProgramId.get(program.programId)
               const running = program.programId === activeProgramId
               const deleteDisabledReason = !activeProgramKnown || program.programId === activatingProgramId
                 ? 'Waiting to confirm the running Pattern'
@@ -855,7 +870,7 @@ function SavedProgramsInventory({
                     onOpen={onOpen}
                   />
                   <td className={tableCellClass}>
-                    <WrapperTags tags={tagsByProgramId[program.programId] ?? []} />
+                    {differences?.length ? <WrapperTags tags={differences} /> : null}
                   </td>
                   <td className={tableCellClass}>
                     <PatternStatusDot status={statusFor(program)} />
@@ -885,7 +900,7 @@ function SavedProgramsInventory({
     <section className="border-b border-seam px-4 py-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-mono text-xs font-semibold uppercase tracking-wide text-zinc-300">
-          Saved by PXLBLZ <span className="text-zinc-500">({presentedPrograms.owned.length})</span>
+          Saved by PXLBLZ <span className="text-zinc-500">({ownedCount})</span>
         </h2>
         {sectionControls('saved', presentedPrograms.owned.length)}
       </div>
@@ -897,7 +912,7 @@ function SavedProgramsInventory({
       )}
       {status === 'offline' ? (
         <EmptyState>
-          Nothing to show while offline.{' '}
+          {!showCachedPills && 'Nothing to show while offline. '}
           <button
             type="button"
             onClick={requestControllerEntryOpen}
@@ -910,13 +925,10 @@ function SavedProgramsInventory({
         <EmptyState>Reading saved Patterns from the Controller…</EmptyState>
       ) : status === 'error' ? (
         <EmptyState>Saved Patterns could not be read. Check the connection, then refresh.</EmptyState>
-      ) : (
-        <>
-          {presentedPrograms.owned.length === 0 && <EmptyState>No PXLBLZ Patterns are saved on this Controller.</EmptyState>}
-          {ownedGroup('pattern')}
-          {ownedGroup('show')}
-        </>
-      )}
+      ) : presentedPrograms.owned.length === 0
+        ? <EmptyState>No PXLBLZ Patterns are saved on this Controller.</EmptyState>
+        : null}
+      {(showInventory || showCachedPills) && <>{ownedGroup('pattern')}{ownedGroup('show')}</>}
       {showInventory && (
         <>
           <div className="mb-2 mt-5 flex flex-wrap items-center justify-between gap-3">
@@ -1213,11 +1225,32 @@ export function ControllerSavedProgramsPane({ profile }: { profile: ControllerPr
     ],
   })
   const savedPushRecords = progressRead?.pushRecords[progressRead.controllerId] ?? {}
-  const tagsByProgramId = Object.fromEntries(programs.owned.map((program) => [program.programId, describeWrapperTags({
-    record: program.bindingKey ? savedPushRecords[program.bindingKey] : undefined,
-    programId: program.programId,
-    kind: program.sourceKind,
-  })]))
+  const groupEvidence: Record<SavedProgramGroup, WrapperTagEvidence[]> = { pattern: [], show: [] }
+  for (const program of programs.owned) {
+    groupEvidence[program.sourceKind].push({
+      record: program.bindingKey ? savedPushRecords[program.bindingKey] : undefined,
+      programId: program.programId,
+      kind: program.sourceKind,
+    })
+  }
+  // A reconnect replaces the inventory read before the new snapshot arrives.
+  // Keep the last confirmed evidence for the pills only, never for row actions.
+  const [lastWrapperInventory, setLastWrapperInventory] = useState<{
+    profileId: string
+    read: ControllerSavedProgramsRead
+    groups: typeof groupEvidence
+  }>()
+  if (readStatus === 'ready' && inventoryRead && lastWrapperInventory?.read !== inventoryRead) {
+    setLastWrapperInventory({ profileId: profile.id, read: inventoryRead, groups: groupEvidence })
+  }
+  const summaryEvidence = !progressRead && (readStatus === 'loading' || readStatus === 'offline')
+    && lastWrapperInventory?.profileId === profile.id && (!liveIp || lastWrapperInventory.read.controllerId === liveIp)
+    ? lastWrapperInventory.groups
+    : groupEvidence
+  const wrapperGroups: SavedWrapperGroups = {
+    pattern: describeSavedWrapperGroup(summaryEvidence.pattern, profile),
+    show: describeSavedWrapperGroup(summaryEvidence.show, profile),
+  }
   // One freshness projection for the rows and inventory summary (#874): a
   // completed reconciliation snapshot never outranks the rows' fresh comparison.
   const savedPatternStatuses = resolveControllerSavedPatternStatuses(
@@ -1628,7 +1661,7 @@ export function ControllerSavedProgramsPane({ profile }: { profile: ControllerPr
             }}
           />
         )}
-        tagsByProgramId={tagsByProgramId}
+        wrapperGroups={wrapperGroups}
         statuses={savedPatternStatuses}
         hasSnapshot={hasInventorySnapshot}
         activeProgramId={activeProgramId}

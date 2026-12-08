@@ -825,6 +825,7 @@ function StudioApp() {
     route.kind === 'studio' && route.entity?.kind === 'controllers' ? route.entity.id : null
   const activeControllerProfile =
     activeControllerProfileId ? controllerProfiles.find((profile) => profile.id === activeControllerProfileId) : undefined
+  const phoneControllerWorkspace = activeControllerProfile !== undefined && studioViewportWidth <= 640
   const controllerProfilesEmpty = studioEntityKind === 'controllers'
     && activeControllerProfileId === null
     && controllerProfilesLoaded
@@ -1340,7 +1341,8 @@ function StudioApp() {
         <div
           data-testid={studioEntityKind === 'shows' ? 'show-workspace' : undefined}
           data-phone-pattern-view={phonePatternWorkspace ? phonePatternView : undefined}
-          className={phonePatternWorkspace ? 'phone-pattern-workspace flex min-h-0 min-w-0 flex-1 flex-col' : 'contents'}
+          className={phonePatternWorkspace ? 'phone-pattern-workspace flex min-h-0 min-w-0 flex-1 flex-col'
+            : phoneControllerWorkspace ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto' : 'contents'}
         >
         {phonePatternWorkspace && (
           <div role="group" aria-label="Pattern workspace view" className="flex h-8 shrink-0 items-center gap-1 border-b border-zinc-800 px-2">
@@ -1359,7 +1361,7 @@ function StudioApp() {
         )}
         <main
           data-testid="editor-pane"
-          className={`studio-editor-pane flex-1 min-w-0 flex flex-col overflow-hidden ${showCreation ? 'relative z-[60]' : ''}`}
+          className={`studio-editor-pane ${phoneControllerWorkspace ? 'shrink-0' : 'flex-1'} min-w-0 flex flex-col overflow-hidden ${showCreation ? 'relative z-[60]' : ''}`}
         >
           <div className={studioEntityKind === 'shows'
             ? 'show-pane-header-container min-w-0 shrink-0'
@@ -1605,8 +1607,10 @@ function StudioApp() {
                 canvas sits flush at the top and all controls live in the deck below it. */}
             <aside
               data-testid="preview-pane"
-              className="studio-preview-pane flex min-h-0 shrink-0 flex-col"
-              style={{ width: phonePatternWorkspace ? '100%' : rightWidth, minWidth: phonePatternWorkspace ? 0 : STUDIO_PREVIEW_MIN_WIDTH }}
+              className={`flex min-h-0 shrink-0 flex-col ${phoneControllerWorkspace ? 'border-t border-seam' : 'studio-preview-pane'}`}
+              style={phonePatternWorkspace || phoneControllerWorkspace
+                ? { width: '100%', minWidth: 0 }
+                : { width: rightWidth, minWidth: STUDIO_PREVIEW_MIN_WIDTH }}
             >
           {editorFlavor === 'mixin' ? (
             <MixinProvenancePane />

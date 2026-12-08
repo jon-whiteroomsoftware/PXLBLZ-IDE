@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { WRAPPER_TAG_LABELS, type WrapperTagModel } from '../engine/controllerWrapperTags'
+import { WRAPPER_TAG_LABELS, type SavedWrapperPill, type WrapperTagModel } from '../engine/controllerWrapperTags'
 
 const tagClass = 'rounded border border-seam px-[5px] py-px font-mono text-[10px] leading-4 text-zinc-400'
 
@@ -11,7 +11,21 @@ export function WrapperTag({ tag }: { tag: WrapperTagModel }) {
   }
   const label = WRAPPER_TAG_LABELS[tag.wrapper]
   if (tag.state === 'applied') return <span className={`${tagClass} whitespace-nowrap`}>{label}</span>
-  return <SkippedWrapperTag wrapper={tag.wrapper} label={label} reason={tag.reason} />
+  return <SkippedWrapperTag wrapper={tag.wrapper} label={`${label} skipped`} reason={tag.reason} />
+}
+
+export function SavedWrapperPills({ pills }: { pills: readonly SavedWrapperPill[] }) {
+  if (pills.length === 0) return null
+  return (
+    <ul role="list" aria-label="Applied Wrappers" className="mb-2 flex flex-wrap items-center gap-1">
+      {pills.map(({ wrapper, leaving }) => (
+        <li key={wrapper} className={`${tagClass} whitespace-nowrap${leaving ? ' opacity-50' : ''}`}>
+          <span>{WRAPPER_TAG_LABELS[wrapper]}</span>
+          {leaving && <span className="sr-only">, being removed</span>}
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 function SkippedWrapperTag({ wrapper, label, reason }: {
@@ -50,7 +64,7 @@ function SkippedWrapperTag({ wrapper, label, reason }: {
       tabIndex={0}
       data-skipped-wrapper={wrapper}
       aria-describedby={tipId}
-      className={`${tagClass} relative cursor-help whitespace-nowrap border-dashed text-zinc-600 hover:border-zinc-500 hover:text-zinc-400 focus:border-zinc-500 focus:text-zinc-400 focus:outline-none focus-visible:ring-1 focus-visible:ring-live/70`}
+      className={`${tagClass} relative max-w-full cursor-help whitespace-normal [overflow-wrap:anywhere] border-dashed text-zinc-600 hover:border-zinc-500 hover:text-zinc-400 focus:border-zinc-500 focus:text-zinc-400 focus:outline-none focus-visible:ring-1 focus-visible:ring-live/70`}
       onMouseEnter={() => { setHovered(true); setDismissed(false) }}
       onMouseLeave={() => setHovered(false)}
       onFocus={() => { setFocused(true); setDismissed(false) }}

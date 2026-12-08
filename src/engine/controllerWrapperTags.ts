@@ -18,6 +18,9 @@ export type WrapperTagModel =
   | { wrapper: 'binding'; state: 'applied'; label: string }
   | { wrapper: ControllerWrapperType; state: 'skipped'; reason: string }
 
+export type SavedWrapperPill = { wrapper: AppliedWrapperTag['wrapper']; leaving: boolean }
+type SavedWrapperDifference = Exclude<WrapperTagModel, AppliedWrapperTag>
+
 export type WrapperSkip = NonNullable<ControllerWrapperOutcome['skipped'][ControllerWrapperType]>
 
 export interface WrapperTagEvidence {
@@ -36,9 +39,16 @@ export const WRAPPER_TAG_LABELS: Record<ControllerWrapperType | 'power' | 'brigh
 }
 
 const TIMING_ORDER: readonly ControllerWrapperType[] = ['slow-mo', 'dreamy']
+const GROUP_PILL_ORDER = ['slow-mo', 'dreamy', 'bright', 'power'] as const
+const GROUP_PILL_TRANSFORMS = {
+  'slow-mo': 'slow-mo',
+  dreamy: 'dreamy',
+  bright: 'hardware-brightness',
+  power: 'power-cap',
+} as const
 const STRUCTURAL_SKIP = "Skipped: this Pattern's code can't take a Wrapper."
 
-/** Profile-page tags: applied timing Wrappers in stored order, skipped ones
+/** Stored tag evidence: applied timing Wrappers in stored order, skipped ones
  *  (Slow-mo, Dreamy), Power limit, Brightness, then per-Pattern bindings.
  *  A Show never carries a timing tag. */
 export function describeWrapperTags({ record, programId, kind }: WrapperTagEvidence): WrapperTagModel[] {
@@ -66,6 +76,35 @@ export function appliedWrapperTags(evidence: WrapperTagEvidence): AppliedWrapper
   return describeWrapperTags(evidence).filter(
     (tag): tag is AppliedWrapperTag => tag.state === 'applied' && tag.wrapper !== 'binding',
   )
+}
+
+/** Project one saved group. Current profile switches only dim pills that
+ * still have saved evidence. They determine neither presence nor differences. */
+export function describeSavedWrapperGroup(
+  rows: readonly WrapperTagEvidence[],
+  { globalTransforms }: Pick<ControllerProfile, 'globalTransforms'>,
+): { pills: SavedWrapperPill[]; differencesByProgramId: ReadonlyMap<string, readonly SavedWrapperDifference[]> } {
+  const applied = new Set<AppliedWrapperTag['wrapper']>()
+  const differencesByProgramId = new Map<string, SavedWrapperDifference[]>()
+  for (const row of rows) {
+    const differences: SavedWrapperDifference[] = []
+    for (const tag of describeWrapperTags(row)) {
+      if (tag.wrapper === 'binding') {
+        if (row.kind === 'pattern') differences.push(tag)
+      } else if (tag.state === 'skipped') {
+        differences.push(tag)
+      } else {
+        applied.add(tag.wrapper)
+      }
+    }
+    differencesByProgramId.set(row.programId, differences)
+  }
+  const enabled = new Set(globalTransforms.filter((transform) => transform.enabled).map((transform) => transform.type))
+  const pills = GROUP_PILL_ORDER.filter((wrapper) => applied.has(wrapper)).map((wrapper) => ({
+    wrapper,
+    leaving: !enabled.has(GROUP_PILL_TRANSFORMS[wrapper]),
+  }))
+  return { pills, differencesByProgramId }
 }
 
 export function formatWrapperSkipReason(skip: WrapperSkip): string {

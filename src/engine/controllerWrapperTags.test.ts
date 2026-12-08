@@ -1,11 +1,12 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import type { ControllerProfile } from './controllerProfile'
+import type { ControllerProfile, ControllerWrapperType } from './controllerProfile'
 import { controllerProfileArtifactSignature } from './controllerProfilePassRecipe'
 import type { ControllerPushRecord } from './controllerPushRecord'
 import {
   appliedWrapperTags,
   bindingTags,
   brightnessRowInput,
+  describeSavedWrapperGroup,
   describeWrapperTags,
   formatWrapperSkipReason,
   savedRowDomId,
@@ -48,6 +49,83 @@ const withTiming = (slowMo: boolean, dreamy: boolean): ControllerProfile => ({
     { id: 'slow', type: 'slow-mo', enabled: slowMo },
     { id: 'dream', type: 'dreamy', enabled: dreamy },
   ],
+})
+
+describe('saved Wrapper groups (#1302)', () => {
+  const cap = { id: 'cap', mixinId: 'builtin:power-cap', type: 'power-cap', enabled: true, mode: 'direct', maxDuty: 0.25 } as const
+  const bright = { id: 'bright', mixinId: 'builtin:hardware-brightness', type: 'hardware-brightness', enabled: true, inputId: 'knob', mode: 'multiply-output' } as const
+  const enabled = { globalTransforms: [...withTiming(true, true).globalTransforms, cap, bright] }
+  const types = ['slow-mo', 'dreamy', 'bright', 'power'] as const
+  const rows = (records: Array<ControllerPushRecord | undefined>, kind: WrapperTagEvidence['kind'] = 'pattern') =>
+    records.map((record, index): WrapperTagEvidence => ({ programId: index === 0 ? PROGRAM : `program-${index}`, kind, record }))
+  const applied = (wrappers: ControllerWrapperType[], transforms: string[], index = 0) =>
+    withOutcome({ applied: wrappers, skipped: {} }, { transforms, wrapperProgramId: index === 0 ? PROGRAM : `program-${index}` })
+
+  it.each([
+    ['all nine carry three', rows(Array.from({ length: 9 }, (_, i) => applied(['dreamy', 'slow-mo'], ['hardware-brightness'], i))), types.slice(0, 3)],
+    ['some carry each', rows([applied(['dreamy'], ['power-cap']), applied(['slow-mo'], ['hardware-brightness'], 1)]), types],
+    ['none carries any', rows([undefined, record(), applied(['slow-mo'], [])]), []],
+    ['Shows use their own transforms, never timing', rows([applied(['slow-mo', 'dreamy'], ['hardware-brightness', 'power-cap'])], 'show'), ['bright', 'power']],
+  ] as const)('groups applied evidence in fixed order when %s', (_name, evidence, expected) => {
+    const original = structuredClone(evidence)
+    const group = describeSavedWrapperGroup(evidence, enabled)
+    expect(group.pills).toEqual(expected.map((wrapper) => ({ wrapper, leaving: false })))
+    expect([...group.differencesByProgramId]).toEqual(evidence.map((row) => [row.programId, []]))
+    expect(evidence).toEqual(original)
+  })
+
+  it.each(types)('dims %s only when present and its setting is off or absent', (type) => {
+    const evidence = rows([applied(['slow-mo', 'dreamy'], ['power-cap', 'hardware-brightness'])])
+    const transformType = type === 'bright' ? 'hardware-brightness' : type === 'power' ? 'power-cap' : type
+    for (const globalTransforms of [
+      enabled.globalTransforms.map((transform) => transform.type === transformType ? { ...transform, enabled: false } : transform),
+      enabled.globalTransforms.filter((transform) => transform.type !== transformType),
+    ]) {
+      expect(describeSavedWrapperGroup(evidence, { globalTransforms }).pills)
+        .toEqual(types.map((wrapper) => ({ wrapper, leaving: wrapper === type })))
+    }
+    expect(describeSavedWrapperGroup(rows([undefined]), enabled).pills).toEqual([])
+  })
+
+  it('shows only stored skips and Pattern bindings on their own rows', () => {
+    const name = 'sliderSpeedForTheEntireInstallationAcrossTheLongestMappedSegment'
+    const boundProfile: ControllerProfile = {
+      ...profile,
+      patternBindings: [{ ...profile.patternBindings[0], target: { kind: 'call-exported-slider', name } }],
+    }
+    const signature = controllerProfileArtifactSignature(boundProfile, 'p', { mapDim: null })
+    const skipped = withOutcome({ applied: [], skipped: { 'slow-mo': memory(2340, 512), dreamy: nameTaken } }, {
+      profileSignature: signature,
+      transforms: ['hardware-brightness'],
+    })
+    const stale = withOutcome({ applied: ['slow-mo'], skipped: { dreamy: nameTaken } }, { wrapperProgramId: 'another-program' })
+    const evidence = rows([skipped, stale, undefined, record()])
+    expect(describeSavedWrapperGroup(evidence, profile)).toEqual({
+      pills: [{ wrapper: 'bright', leaving: true }],
+      differencesByProgramId: new Map([
+        [PROGRAM, [
+          { wrapper: 'slow-mo', state: 'skipped', reason: 'Skipped: not enough memory. Needs 2,340 array words, 512 free.' },
+          { wrapper: 'dreamy', state: 'skipped', reason: GENERIC },
+          { wrapper: 'binding', state: 'applied', label: `IO36 → ${name}` },
+        ]],
+        ['program-1', []], ['program-2', []], ['program-3', []],
+      ]),
+    })
+    expect([...describeSavedWrapperGroup(rows([skipped], 'show'), enabled).differencesByProgramId.values()]).toEqual([[]])
+  })
+
+  it('includes recognized legacy transforms, but never infers them for an explicit empty field', () => {
+    const signature = controllerProfileArtifactSignature({
+      ...profile, globalTransforms: [cap, bright], patternBindings: [],
+    }, 'p', { mapDim: null })
+    const explicit = record({ profileSignature: signature })
+    const { transforms: _absent, ...legacy } = explicit
+    expect(describeSavedWrapperGroup(rows([explicit, { ...legacy, profileSignature: '{not json' } as ControllerPushRecord]), enabled).pills)
+      .toEqual([])
+    expect(describeSavedWrapperGroup(rows([legacy as ControllerPushRecord]), enabled).pills).toEqual([
+      { wrapper: 'bright', leaving: false }, { wrapper: 'power', leaving: false },
+    ])
+  })
 })
 
 describe('Controller profile Wrapper rows (#1277b)', () => {

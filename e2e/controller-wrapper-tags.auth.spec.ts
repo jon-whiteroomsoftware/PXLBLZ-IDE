@@ -1,23 +1,18 @@
 import { mkdir } from 'node:fs/promises'
 import type { Locator, Page } from '@playwright/test'
-import { artifactHash } from '../src/engine/artifactStamp'
+import { artifactHash, stripPxlblzBanner } from '../src/engine/artifactStamp'
 import type { ControllerProfile } from '../src/engine/controllerProfile'
-import { controllerProfileArtifactSignature } from '../src/engine/controllerProfilePassRecipe'
+import { controllerProfileArtifactSignature, controllerProfilePassRecipe } from '../src/engine/controllerProfilePassRecipe'
 import type { ControllerPushRecord, ControllerPushRecords } from '../src/engine/controllerPushRecord'
-import {
-  WRAPPER_TAG_LABELS,
-  describeWrapperTags,
-  formatWrapperSkipReason,
-  savedRowDomId,
-  type WrapperTagModel,
-} from '../src/engine/controllerWrapperTags'
-import { encodePbp } from '../src/engine/pbpEncode'
+import { formatWrapperSkipReason, savedRowDomId } from '../src/engine/controllerWrapperTags'
+import { bundleWithPasses } from '../src/engine/passEngine'
+import { decodePbp, encodePbp } from '../src/engine/pbpEncode'
 import { expect, test } from './fixtures/authenticated'
 import { fakeControllerMutations } from './fixtures/controllerBulkSelect'
 import { installFakeControllerHelper } from './fixtures/fakeControllerHelper'
 
-// #1277 slice 1277a1: saved-row tags against the stored push record and the
-// stored program source on the fake Controller transport.
+// #1302: saved-group pills and row differences against persisted push
+// receipts and the saved program source on the fake Controller transport.
 const ip = '192.168.8.231'
 const pixelCount = 64
 const speedControl = 'sliderSpeedForTheEntireInstallationAcrossTheLongestMappedSegment'
@@ -43,11 +38,12 @@ const profile: ControllerProfile = {
 }
 type Fixture = { id: string; name: string; binding: string | null; source: string; studio: boolean; record?: Partial<ControllerPushRecord> | null }
 const render = 'export function render(i) { rgb(0.9, i/pixelCount, 0.2) }'
+const showSource = bundleWithPasses(render, {}, controllerProfilePassRecipe(profile, render, 'show:tags-show', pixelCount)).code
 const fixtures: Fixture[] = [
   { id: 'pxbTagsFits000001', name: 'Fits', binding: 'tags-fits', studio: true, source: `export function ${speedControl}(v) {}\n${render}` },
   { id: 'pxbTagsMemory0001', name: 'Memory heavy', binding: 'tags-memory', studio: true, source: `var large = array(9700)\nexport function render(i) { rgb(0, 0, large[0]) }` },
   { id: 'pxbTagsNameTaken1', name: 'Name taken', binding: 'tags-name', studio: true, source: `export function sliderSlowMo(v) {}\n${render}` },
-  { id: 'pxbTagsShow000001', name: 'Fixture Show', binding: 'show:tags-show', studio: false, source: render, record: {
+  { id: 'pxbTagsShow000001', name: 'Fixture Show', binding: 'show:tags-show', studio: false, source: showSource, record: {
     transforms: ['power-cap', 'hardware-brightness'],
     wrapperOutcome: { applied: ['slow-mo'], skipped: { dreamy: { reason: 'control-name-taken', message: 'stray' } } },
     wrapperProgramId: 'pxbTagsShow000001',
@@ -94,13 +90,61 @@ async function seed(page: Page, inventory = fixtures, seededProfile = profile, a
   return pushRecords
 }
 
-const tagText = (tag: WrapperTagModel) => tag.wrapper === 'binding' ? tag.label : WRAPPER_TAG_LABELS[tag.wrapper]
-const exports = (source: string | undefined, name: string) => source?.split(`export function ${name}`).length ?? 1
+const savedGroup = (pane: Locator, kind: 'Patterns' | 'Shows') =>
+  pane.getByRole('region', { name: new RegExp('^' + kind + ' \\(') })
+const groupPills = (pane: Locator, kind: 'Patterns' | 'Shows') =>
+  savedGroup(pane, kind).getByRole('list', { name: 'Applied Wrappers' })
+const rowTags = (pane: Locator, id: string) =>
+  pane.locator('#' + savedRowDomId(id) + ' td').nth(1).locator('> span > span')
+const exports = (source: string, name: string) => source.split('export function ' + name).length - 1
 
-test('Saved-row Wrapper tags agree with stored records and sources (#1277)', async ({ page }, testInfo) => {
-  const consoleErrors: string[] = []
-  page.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()) })
-  page.on('pageerror', (error) => consoleErrors.push(error.message))
+const tagFitsColumn = (tag: Locator) => tag.evaluate((element) => {
+  const cell = element.closest('td')!.getBoundingClientRect()
+  const text = document.createRange()
+  text.selectNodeContents(element)
+  return [element.getBoundingClientRect(), ...Array.from(text.getClientRects())]
+    .every((rect) => rect.left >= cell.left && rect.right <= cell.right)
+})
+
+function trackErrors(page: Page) {
+  const errors: string[] = []
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
+  page.on('pageerror', (error) => errors.push(error.message))
+  return errors
+}
+
+async function storedReceipts(page: Page) {
+  const response = await page.context().request.get('/api/controller-metadata/controller-push-records')
+  expect(response.ok()).toBe(true)
+  return (await response.json() as { value: ControllerPushRecords }).value[ip]
+}
+
+type Relay = {
+  holdSaves: () => void
+  acknowledgeSave: () => void
+  releaseSaves: () => void
+  waitingSaveIds: () => string[]
+  savedBytes: () => Record<string, string>
+  disconnect: () => void
+  reconnect: () => void
+}
+
+const relay = <K extends keyof Relay>(page: Page, action: K) =>
+  page.evaluate((key) => (window as Window & { __fakeControllerReconciliation: Relay })
+    .__fakeControllerReconciliation[key](), action) as Promise<ReturnType<Relay[K]>>
+
+const sourceFromBytes = (stored: Record<string, string>, id: string) =>
+  stripPxlblzBanner(decodePbp(Buffer.from(stored[id], 'base64'))!.sourceCode)
+
+async function saveProof(surface: Page | Locator, name: string) {
+  const directory = process.env.PXLBLZ_1302_PROOF_DIR
+  if (!directory) return
+  await mkdir(directory, { recursive: true })
+  await surface.screenshot({ path: directory + '/1302-' + name + '.png', animations: 'disabled' })
+}
+
+test('Saved-group Wrapper pills and differences agree with saved records and sources (#1302)', async ({ page }) => {
+  const consoleErrors = trackErrors(page)
   await page.setViewportSize({ width: 1440, height: 1000 })
   await seed(page)
 
@@ -114,103 +158,213 @@ test('Saved-row Wrapper tags agree with stored records and sources (#1277)', asy
     await useControllerStore.getState().reconcileControllerProfile(profileId)
   }, profile.id)
 
-  const records = async () => {
-    const response = await page.context().request.get('/api/controller-metadata/controller-push-records')
-    expect(response.ok()).toBe(true)
-    return (await response.json() as { value: ControllerPushRecords }).value[ip]
-  }
-  await expect.poll(async () => (await records())['tags-memory']?.wrapperOutcome?.skipped).not.toEqual(undefined)
-  const stored = await records()
-  const sources = await page.evaluate(async (ids) => {
-    const path = new URL('/PXLBLZ-IDE/src/engine/controllerProviderRegistry.ts', location.origin).href
-    const { getControllerProvider } = await import(/* @vite-ignore */ path) as typeof import('../src/engine/controllerProviderRegistry')
-    return Promise.all(ids.map(async (id) => (await getControllerProvider().readSavedProgram(id))?.sourceCode))
-  }, fixtures.map(({ id }) => id))
-  const sourceOf = (id: string) => sources[fixtures.findIndex((fixture) => fixture.id === id)]
-
   const pane = page.getByTestId('controller-saved-programs-pane')
-  const rowTags = (id: string) => pane.locator(`#${savedRowDomId(id)} td`).nth(1).locator('> span > span')
-  const expectedTags: Record<string, WrapperTagModel[]> = {}
-  for (const { id, binding, source } of owned) {
-    const expected = describeWrapperTags({ record: stored[binding!], programId: id, kind: binding!.startsWith('show:') ? 'show' : 'pattern' })
-    expectedTags[id] = expected
-    // Each tag's own label; a greyed tag's hidden reason is its child tooltip.
-    await expect.poll(() => rowTags(id).evaluateAll((tags) => tags.map((tag) => tag.firstChild?.textContent)))
-      .toEqual(expected.map(tagText))
-    // An applied timing tag means the stored bytes gained the Wrapper's Control;
-    // a greyed or missing tag means they did not.
+  const labels = (id: string) => expect.poll(() => rowTags(pane, id)
+    .evaluateAll((tags) => tags.map((tag) => tag.firstChild?.textContent)))
+  await labels('pxbTagsFits000001').toEqual(['IO36 → ' + speedControl])
+  await labels('pxbTagsMemory0001').toEqual(['dreamy skipped'])
+  await labels('pxbTagsNameTaken1').toEqual(['slow-mo skipped'])
+  for (const id of ['pxbTagsAbsent0001', 'pxbTagsEmpty00001', 'pxbTagsShow000001']) await labels(id).toEqual([])
+  await expect(groupPills(pane, 'Patterns').getByRole('listitem')).toHaveText(['slow-mo', 'dreamy', 'bright', 'power'])
+  await expect(groupPills(pane, 'Shows').getByRole('listitem')).toHaveText(['bright', 'power'])
+
+  const stored = await storedReceipts(page)
+  const bytes = await relay(page, 'savedBytes')
+  for (const { id, binding, source, studio } of owned) {
+    if (!studio && !binding?.startsWith('show:')) continue
+    const receipt = stored[binding!]
+    expect(receipt.wrapperProgramId).toBe(id)
+    const saved = sourceFromBytes(bytes, id)
+    expect(receipt.artifactHash).toBe(artifactHash(saved))
     for (const [wrapper, control] of [['slow-mo', 'sliderSlowMo'], ['dreamy', 'sliderDreamy']] as const) {
-      const applied = expected.some((tag) => tag.wrapper === wrapper && tag.state === 'applied')
-      expect(exports(sourceOf(id), control) - exports(source, control), `${id} ${wrapper}`).toBe(applied ? 1 : 0)
+      const applied = studio && receipt.wrapperOutcome!.applied.includes(wrapper)
+      expect(exports(saved, control) - exports(source, control), id + ' ' + wrapper).toBe(applied ? 1 : 0)
+    }
+    expect(saved.includes('__px_hardwareBrightnessRgb')).toBe(receipt.transforms.includes('hardware-brightness'))
+    expect(saved.includes('__px_powerDuty')).toBe(receipt.transforms.includes('power-cap'))
+  }
+  expect(sourceFromBytes(bytes, 'pxbTagsForeign001')).toBe(render)
+  const memoryReason = formatWrapperSkipReason(stored['tags-memory'].wrapperOutcome!.skipped.dreamy!)
+  const structuralReason = formatWrapperSkipReason(stored['tags-name'].wrapperOutcome!.skipped['slow-mo']!)
+  expect(memoryReason).toMatch(/^Skipped: not enough memory\. Needs [\d,]+ array words, [\d,]+ free\.$/)
+  expect(structuralReason).toBe("Skipped: this Pattern's code can't take a Wrapper.")
+  const boundSource = sourceFromBytes(bytes, 'pxbTagsFits000001')
+  expect(boundSource).toContain('analogRead(36)')
+  expect(boundSource).toContain(speedControl + '(speedKnobValue)')
+
+  for (const width of [1440, 641]) {
+    await page.setViewportSize({ width, height: 1000 })
+    await saveProof(page, width + '-differences')
+    for (const [id, wrapper, reason] of [
+      ['pxbTagsMemory0001', 'dreamy', memoryReason], ['pxbTagsNameTaken1', 'slow-mo', structuralReason],
+    ]) {
+      const tag = rowTags(pane, id).filter({ has: page.getByRole('tooltip', { includeHidden: true }) })
+      const tooltip = tag.getByRole('tooltip', { includeHidden: true })
+      await expect(tag).toHaveAttribute('data-skipped-wrapper', wrapper)
+      await expect(tag).toHaveAttribute('tabindex', '0')
+      await expect(tag).toHaveAccessibleDescription(reason)
+      await expect(tooltip).toBeHidden()
+      await expect.poll(() => tagFitsColumn(tag), { message: wrapper + ' skipped fits its column at ' + width }).toBe(true)
+      await tag.hover()
+      await expect(tooltip).toBeVisible()
+      await expect(tooltip).toHaveText(reason)
+      const paneBox = (await pane.boundingBox())!
+      const tipBox = (await tooltip.boundingBox())!
+      expect(tipBox.x).toBeGreaterThanOrEqual(paneBox.x)
+      expect(tipBox.x + tipBox.width).toBeLessThanOrEqual(paneBox.x + paneBox.width)
+      if (wrapper === 'slow-mo') await saveProof(page, width + '-skip-hover')
+      await page.keyboard.press('Escape')
+      await expect(tooltip).toBeHidden()
+      await page.mouse.move(0, 0)
+      await tag.focus()
+      await expect(tooltip).toBeVisible()
+      await expect(tooltip).toHaveText(reason)
+      if (wrapper === 'slow-mo') await saveProof(page, width + '-skip-focus')
+      await page.keyboard.press('Escape')
+      await expect(tooltip).toBeHidden()
+      await expect(tag).toBeFocused()
+      await tag.blur()
     }
   }
-  // Named cases, independent of the model applied above.
-  const texts = (id: string) => expectedTags[id].map(tagText)
-  expect(texts('pxbTagsFits000001')).toEqual(['slow-mo', 'dreamy', 'power', 'bright', `IO36 → ${speedControl}`])
-  expect(expectedTags.pxbTagsMemory0001.filter((tag) => tag.state === 'skipped').map((tag) => tag.state === 'skipped' && tag.reason))
-    .toEqual([expect.stringMatching(/^Skipped: not enough memory\. Needs [\d,]+ array words, [\d,]+ free\.$/)])
-  expect(expectedTags.pxbTagsNameTaken1).toContainEqual({ wrapper: 'slow-mo', state: 'skipped', reason: "Skipped: this Pattern's code can't take a Wrapper." })
-  expect(texts('pxbTagsShow000001')).toEqual(['power', 'bright'])
-  expect(texts('pxbTagsAbsent0001')).toEqual([])
-  expect(texts('pxbTagsEmpty00001')).toEqual([])
-  expect(sourceOf('pxbTagsForeign001')).toBe(render)
-
-  const skipped = (id: string, wrapper: 'slow-mo' | 'dreamy') => {
-    const skip = stored[owned.find((fixture) => fixture.id === id)!.binding!].wrapperOutcome!.skipped[wrapper]!
-    return { tag: rowTags(id).filter({ hasText: new RegExp(`^${wrapper}`) }), reason: formatWrapperSkipReason(skip) }
+  await page.setViewportSize({ width: 420, height: 1000 })
+  await pane.scrollIntoViewIfNeeded()
+  await expect(groupPills(pane, 'Patterns')).toBeInViewport()
+  for (const id of ['pxbTagsMemory0001', 'pxbTagsNameTaken1']) {
+    await expect.poll(() => tagFitsColumn(rowTags(pane, id))).toBe(true)
   }
-  const memory = skipped('pxbTagsMemory0001', 'dreamy')
-  const structural = skipped('pxbTagsNameTaken1', 'slow-mo')
-  const tooltip = (tag: Locator) => tag.getByRole('tooltip', { includeHidden: true })
-  const proofDir = process.env.PXLBLZ_UI_PROOF_DIR
-  if (proofDir) await mkdir(proofDir, { recursive: true })
-  const capture = async (name: string, surface: Page | Locator = pane) => {
-    const path = proofDir ? `${proofDir}/${name}.png` : testInfo.outputPath(`${name}.png`)
-    await surface.screenshot({ path })
-  }
-
-  for (const [name, { tag, reason }] of [['memory', memory], ['structural', structural]] as const) {
-    await expect(tag).toHaveAttribute('tabindex', '0')
-    await expect(tag).toHaveAccessibleDescription(reason)
-    await expect(tooltip(tag)).toBeHidden()
-    const box = (await tag.boundingBox())!
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await expect(tooltip(tag)).toBeVisible()
-    await expect(tooltip(tag)).toHaveText(reason)
-    if (proofDir) await capture(`1277a1-tags-1440-${name}-hover`, page)
-    await page.keyboard.press('Escape')
-    await expect(tooltip(tag)).toBeHidden()
-    await page.mouse.move(0, 0)
-    await expect(tooltip(tag)).toBeHidden()
-    await tag.focus()
-    await expect(tooltip(tag)).toHaveText(reason)
-    await page.keyboard.press('Escape')
-    await expect(tooltip(tag)).toBeHidden()
-    await expect(tag).toBeFocused()
-    await tag.blur()
-  }
-  await memory.tag.focus()
-  await capture('1277a1-tags-1440-memory-focus')
-  await structural.tag.focus()
-  await capture('1277a1-tags-1440-structural-focus')
-
-  // At 640 px and below the Studio context pane, and with it this list, is
-  // hidden (src/index.css, phone layout). 641 px is the narrowest width that
-  // shows it; 420 px confirms the list is not reachable there at all.
-  await page.setViewportSize({ width: 420, height: 900 })
-  await expect(pane).toBeHidden()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
-  await capture('1277a1-tags-420-page', page)
-  await page.setViewportSize({ width: 641, height: 900 })
-  await memory.tag.focus()
-  await expect(tooltip(memory.tag)).toBeVisible()
-  const paneBox = (await pane.boundingBox())!
-  const tipBox = (await tooltip(memory.tag).boundingBox())!
-  expect(tipBox.x).toBeGreaterThanOrEqual(paneBox.x)
-  expect(tipBox.x + tipBox.width).toBeLessThanOrEqual(paneBox.x + paneBox.width)
-  expect(await pane.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
-  await capture('1277a1-tags-641-memory-focus')
+  await pane.getByRole('button', { name: 'Run Fits on the Controller' }).focus()
+  await saveProof(page, '420-differences')
   expect(consoleErrors).toEqual([])
+})
+
+test('Nine saved Patterns share three pills and have no row tags (#1302)', async ({ page }) => {
+  const errors = trackErrors(page)
+  const names = ['Color twinkle bounce', 'Construction Chase (Classic)', 'Construction Chase 2',
+    'Highway Patrol', 'Lowrider', 'Pinball Machine', 'Slow color shift', 'Spin cycle', 'Submarine Sonar']
+  const inventory = names.map((name, i): Fixture => ({
+    id: `pxbTagsNine00000${i}`, name, binding: `tags-nine-${i}`, studio: true, source: render,
+  }))
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const seededProfile: ControllerProfile = {
+    ...profile,
+    patternBindings: [],
+    globalTransforms: [
+      { id: 'slow', type: 'slow-mo', enabled: true },
+      { id: 'dream', type: 'dreamy', enabled: true },
+      profile.globalTransforms[1],
+    ],
+  }
+  await seed(page, inventory, seededProfile)
+  const pane = page.getByTestId('controller-saved-programs-pane')
+  await expect(pane.getByText('9 of 9 up to date', { exact: true })).toBeVisible()
+  await expect(groupPills(pane, 'Patterns').getByRole('listitem')).toHaveText(['slow-mo', 'dreamy', 'bright'])
+  await expect(groupPills(pane, 'Shows')).toHaveCount(0)
+  const receipts = await storedReceipts(page)
+  const bytes = await relay(page, 'savedBytes')
+  for (const { id, binding } of inventory) {
+    await expect(rowTags(pane, id)).toHaveCount(0)
+    const receipt = receipts[binding!]
+    const source = sourceFromBytes(bytes, id)
+    expect(receipt.wrapperProgramId).toBe(id)
+    expect(receipt.wrapperOutcome?.applied).toEqual(['slow-mo', 'dreamy'])
+    expect(receipt.transforms).toEqual(['slow-mo', 'dreamy', 'hardware-brightness'])
+    expect(source).toContain('export function sliderSlowMo')
+    expect(source).toContain('export function sliderDreamy')
+    expect(source).toContain('__px_hardwareBrightnessRgb')
+  }
+  for (const width of [1440, 641]) {
+    await page.setViewportSize({ width, height: 1000 })
+    await saveProof(page, width + '-at-rest')
+  }
+  expect(errors).toEqual([])
+})
+
+test('Slow-mo pill follows held Saves, including removal after an offline switch (#1302)', async ({ page }) => {
+  const errors = trackErrors(page)
+  const inventory: Fixture[] = [
+    { id: 'pxbTagsFirst00001', name: 'Aurora', binding: 'tags-first', studio: true, source: render },
+    { id: 'pxbTagsSecond0001', name: 'Lowrider', binding: 'tags-second', studio: true, source: render },
+  ]
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await seed(page, inventory, { ...profile, globalTransforms: [], patternBindings: [] })
+  const pane = page.getByTestId('controller-saved-programs-pane')
+  const slow = page.getByRole('switch', { name: 'Slow-mo', exact: true })
+  const pills = groupPills(pane, 'Patterns')
+  const slowPill = pills.getByRole('listitem')
+  const patterns = pane.getByRole('table', { name: 'Patterns', exact: true })
+  const current = patterns.locator('[aria-label^="Current:"]')
+  const assertEvidence = async (expectedCount: number) => {
+    const receipts = await storedReceipts(page)
+    const bytes = await relay(page, 'savedBytes')
+    let appliedCount = 0
+    for (const { id, binding } of inventory) {
+      await expect(rowTags(pane, id)).toHaveCount(0)
+      const record = receipts[binding!]
+      const applied = record.wrapperProgramId === id && record.wrapperOutcome?.applied.includes('slow-mo') === true
+      if (applied) appliedCount++
+      expect(exports(sourceFromBytes(bytes, id), 'sliderSlowMo')).toBe(applied ? 1 : 0)
+    }
+    expect(appliedCount).toBe(expectedCount)
+  }
+  const capture = async (name: string) => {
+    for (const width of [1440, 641]) {
+      await page.setViewportSize({ width, height: 1000 })
+      await saveProof(page, width + '-' + name)
+    }
+  }
+  await expect(current).toHaveCount(2)
+  await expect(pills).toHaveCount(0)
+  await assertEvidence(0)
+
+  await relay(page, 'holdSaves')
+  await slow.check()
+  await expect.poll(() => relay(page, 'waitingSaveIds')).toHaveLength(1)
+  await expect(pills).toHaveCount(0)
+  await assertEvidence(0)
+  const [firstEnable] = await relay(page, 'waitingSaveIds')
+  await relay(page, 'acknowledgeSave')
+  await expect.poll(() => relay(page, 'waitingSaveIds')).toEqual(
+    inventory.filter(({ id }) => id !== firstEnable).map(({ id }) => id),
+  )
+  await expect(slowPill).toHaveText('slow-mo')
+  await expect(current).toHaveCount(1)
+  await assertEvidence(1)
+  await capture('rewriting')
+
+  await relay(page, 'releaseSaves')
+  await expect(current).toHaveCount(2)
+  await assertEvidence(2)
+  const confirmed = await relay(page, 'savedBytes')
+  await relay(page, 'disconnect')
+  await expect(patterns).toHaveCount(0)
+  await expect(slowPill).toHaveText('slow-mo')
+  await slow.uncheck()
+  await expect(slowPill).toHaveText('slow-mo, being removed')
+  expect(await slowPill.ariaSnapshot()).toContain('being removed')
+  expect(await relay(page, 'savedBytes')).toEqual(confirmed)
+  await saveProof(page, '641-offline-removal')
+
+  await relay(page, 'holdSaves')
+  await relay(page, 'reconnect')
+  await expect.poll(() => relay(page, 'waitingSaveIds')).toHaveLength(1)
+  await expect(slowPill).toHaveText('slow-mo, being removed')
+  await assertEvidence(2)
+  const [firstDisable] = await relay(page, 'waitingSaveIds')
+  await relay(page, 'acknowledgeSave')
+  await expect.poll(() => relay(page, 'waitingSaveIds')).toEqual(
+    inventory.filter(({ id }) => id !== firstDisable).map(({ id }) => id),
+  )
+  await expect(slowPill).toHaveText('slow-mo, being removed')
+  await expect(current).toHaveCount(1)
+  await assertEvidence(1)
+  await capture('removing')
+
+  await relay(page, 'releaseSaves')
+  await expect(current).toHaveCount(2)
+  await expect(pills).toHaveCount(0)
+  await assertEvidence(0)
+  await capture('no-wrappers')
+  expect(errors).toEqual([])
 })
 
 test('Saved Patterns picker describes applied Wrappers by saved program ID (#1280)', async ({ page }, testInfo) => {
@@ -314,16 +468,10 @@ test('Long saved binding labels fit inside the Profile column (#1277)', async ({
   const remove = row.getByRole('button', { name: 'Delete Fits from the Controller' })
   const proofDir = process.env.PXLBLZ_UI_PROOF_DIR
 
-  for (const width of [1440, 641]) {
+  for (const width of [1440, 641, 420]) {
     await page.setViewportSize({ width, height: 900 })
     await expect(tag).toBeVisible()
-    await expect.poll(() => tag.evaluate((element) => {
-      const cell = element.closest('td')!.getBoundingClientRect()
-      const text = document.createRange()
-      text.selectNodeContents(element)
-      return [element.getBoundingClientRect(), ...Array.from(text.getClientRects())]
-        .every((rect) => rect.left >= cell.left && rect.right <= cell.right)
-    }), { message: `Binding tag and its text fit inside the Profile cell at ${width}px` }).toBe(true)
+    await expect.poll(() => tagFitsColumn(tag), { message: `Binding tag and its text fit inside the Profile cell at ${width}px` }).toBe(true)
     await expect(status).toBeVisible()
     await run.click({ trial: true })
     await remove.click({ trial: true })
@@ -335,7 +483,7 @@ test('Long saved binding labels fit inside the Profile column (#1277)', async ({
   }
 })
 
-test('Saved Patterns and Shows fill the pane and keep Wrapper tags in their column (#1286)', async ({ page }) => {
+test('Saved Patterns and Shows fill the pane and keep distinct Wrapper summaries (#1286, #1302)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const inventory = fixtures.map((fixture) => fixture.id === 'pxbTagsFits000001' ? {
     ...fixture,
@@ -348,14 +496,20 @@ test('Saved Patterns and Shows fill the pane and keep Wrapper tags in their colu
     await page.setViewportSize({ width, height: 900 })
     for (const { tableName, rowName, labels } of [
       { tableName: 'Patterns', rowName: 'Fits', labels: ['slow-mo', 'dreamy'] },
-      { tableName: 'Shows', rowName: 'Fixture Show', labels: ['power', 'bright'] },
-    ]) {
+      { tableName: 'Shows', rowName: 'Fixture Show', labels: ['bright', 'power'] },
+    ] as const) {
       const table = pane.getByRole('table', { name: tableName, exact: true })
       const row = table.getByRole('row').filter({ has: page.getByText(rowName, { exact: true }) })
       const profileCell = row.getByRole('cell').nth(1)
-      for (const label of labels) {
-        await expect(profileCell.getByText(label, { exact: true })).toBeVisible()
-      }
+      const pills = groupPills(pane, tableName).getByRole('listitem')
+      await expect.poll(() => pills.locator('> span:first-child').allTextContents()).toEqual(labels)
+      await expect(profileCell).toHaveText(tableName === 'Patterns' ? 'IO36 → ' + speedControl : '')
+      const [first, second] = await pills.evaluateAll((items) => items.map((item) => {
+        const { top, left, right } = item.getBoundingClientRect()
+        return { top, left, right }
+      }))
+      expect(Math.abs(first.top - second.top)).toBeLessThanOrEqual(1)
+      expect(second.left).toBeGreaterThan(first.right)
 
       const geometry = await row.evaluate((element) => {
         const table = element.closest('table')!
@@ -377,7 +531,6 @@ test('Saved Patterns and Shows fill the pane and keep Wrapper tags in their colu
             pane.scrollWidth - pane.clientWidth,
             document.documentElement.scrollWidth - window.innerWidth,
           ),
-          tags,
         }
       })
       const description = `${tableName} at ${width}px`
@@ -386,11 +539,6 @@ test('Saved Patterns and Shows fill the pane and keep Wrapper tags in their colu
       expect(geometry.tagsInsideProfile, description).toBe(true)
       expect(geometry.tagsClearOfControls, description).toBe(true)
       expect(geometry.horizontalOverflow, description).toBeLessThanOrEqual(1)
-      if (width === 1440) {
-        const [first, second] = geometry.tags
-        expect(Math.abs(first.top - second.top), description).toBeLessThanOrEqual(1)
-        expect(second.left, description).toBeGreaterThan(first.right)
-      }
     }
   }
 })
