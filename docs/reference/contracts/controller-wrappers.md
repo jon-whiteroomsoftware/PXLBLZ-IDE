@@ -52,7 +52,10 @@ recipe, both signatures and the saved outcome read it.
 - **Analog only.** The profile uses each analog-capable board pin at most
   once. The server refuses a whole write with a reused pin, an incapable
   pin or a non-analog signal. Opening a legacy analog profile strips its
-  retired input annotations without changing deliverable bytes.
+  retired input annotations without changing deliverable bytes. An input on
+  an incapable pin offers a one-click move only if the whole profile would
+  pass validation afterward. Shared pins show diagnostics without a
+  one-click move.
 - **Opt-out.** A Pattern that binds the same input to one of its own
   Controls keeps the Wrapper's slider, and its bytes match the unbound
   Wrapper's. `globalInputUsesOverriddenBy` generalises the Brightness rule,

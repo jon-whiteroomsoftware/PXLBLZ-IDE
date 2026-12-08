@@ -1034,6 +1034,76 @@ for (const width of [1440, 420]) {
     await expect(page.getByTestId('controller-profile-save-failure')).toHaveCount(0)
     await capture(page, 'brightness-off')
   })
+
+  test(`#1299 offers a pin repair only when it can save at ${width}px`, async ({ page }) => {
+    const input = { signal: 'analog' as const, smoothing: 0.2, fallback: 0, invert: false }
+    const first = { ...input, id: 'first', pin: 33 }
+    const second = { ...input, id: 'second', pin: 34 }
+    const fixture = { ...profile, id: 'pin-correction-1299', name: 'Pin correction fixture', inputs: [first, second] }
+    const request = page.context().request
+    const apiPath = `/api/controllers/${fixture.id}`
+    expect((await request.post('/api/controllers', {
+      data: { ...fixture, inputs: [first, { ...second, pin: 35 }] },
+    })).ok()).toBe(true)
+    // The current API cannot create these old records. Replay their input
+    // fields on list reads and leave the actual PATCH and readback untouched.
+    let legacyInputs: ControllerProfile['inputs'] | undefined = [first, { ...second, pin: 25 }]
+    await page.route('**/api/controllers', async (route) => {
+      const inputs = legacyInputs
+      if (!inputs || route.request().method() !== 'GET') return route.continue()
+      const response = await route.fetch()
+      if (!response.ok()) return route.fulfill({ response })
+      const { controllers } = await response.json() as { controllers: ControllerProfile[] }
+      await route.fulfill({
+        response,
+        json: { controllers: controllers.map((item) => item.id === fixture.id ? { ...item, inputs } : item) },
+      })
+    })
+
+    const patches: string[] = []
+    const duplicateKeyWarnings: string[] = []
+    page.on('request', (sent) => {
+      const path = new URL(sent.url()).pathname
+      if (sent.method() === 'PATCH' && path === apiPath) patches.push(path)
+    })
+    page.on('console', (message) => {
+      if (/two children with the same key/i.test(message.text())) duplicateKeyWarnings.push(message.text())
+    })
+    await page.setViewportSize({ width, height: 960 })
+    await page.goto(`studio/controllers/${fixture.id}`)
+    const profilePage = page.getByTestId('controller-profile-page')
+    const move = profilePage.getByRole('button', { name: 'Move to IO34', exact: true })
+    await expect(move).toBeVisible()
+    await move.scrollIntoViewIfNeeded()
+    await capture(page, 'pin-repair-offered')
+
+    const accepted = page.waitForResponse((response) => (
+      response.request().method() === 'PATCH' && new URL(response.url()).pathname === apiPath
+    ))
+    await move.click()
+    expect((await accepted).ok()).toBe(true)
+    const readback = await request.get(apiPath)
+    expect(readback.ok()).toBe(true)
+    expect((await readback.json() as { controller: ControllerProfile }).controller.inputs).toEqual(fixture.inputs)
+    legacyInputs = undefined
+    await page.reload()
+    const moved = profilePage.getByRole('heading', { name: 'IO34', exact: true })
+    await expect(moved).toBeVisible()
+    await moved.scrollIntoViewIfNeeded()
+    await expect(page.getByTestId('controller-profile-save-failure')).toHaveCount(0)
+    await capture(page, 'pin-repair-applied')
+
+    legacyInputs = fixture.inputs.map((entry) => ({ ...entry, pin: 25 }))
+    await page.reload()
+    const duplicate = profilePage.getByText('IO25 is assigned to more than one input.', { exact: true })
+    await expect(duplicate).toBeVisible()
+    await expect(profilePage.getByText(/uses IO25 for analog input/)).toHaveCount(2)
+    expect.soft(duplicateKeyWarnings).toEqual([])
+    await expect(profilePage.getByRole('button', { name: /^Move to IO/ })).toHaveCount(0)
+    expect(patches).toEqual([apiPath])
+    await duplicate.scrollIntoViewIfNeeded()
+    await capture(page, 'shared-pin-rejected')
+  })
 }
 
 async function expectSavedDelivery(page: Page, finalDuty: number) {

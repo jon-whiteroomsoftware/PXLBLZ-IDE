@@ -1464,9 +1464,9 @@ function InputCard({
           />
         ))}
 
-        {presentation.issues.map((issue) => (
+        {presentation.issues.map((issue, index) => (
           <div
-            key={issue.path}
+            key={`${issue.path}:${index}`}
             className="mt-2 grid gap-x-4 [grid-template-columns:var(--gut)_minmax(0,1fr)]"
           >
             <span />

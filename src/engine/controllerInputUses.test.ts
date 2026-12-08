@@ -264,6 +264,45 @@ describe('describeControllerInputUses', () => {
     expect(validateControllerProfile(applyCorrection(profile, 'pot1', issue.correction!))).toEqual({ ok: true, errors: [] })
   })
 
+  it('offers no pin correction when the moved profile would still be invalid', () => {
+    const base = profileWith()
+    const profile = profileWith({ inputs: [
+      { ...base.inputs[0], smoothing: 2 },
+      { ...base.inputs[0], id: 'pot1', pin: 25 },
+    ] })
+    const [sibling, misplaced] = describeControllerInputUses(profile).inputs
+
+    expect(sibling.issues).toEqual([
+      expect.objectContaining({ path: 'inputs.pot0.smoothing', correction: null }),
+    ])
+    expect(misplaced.issues).toEqual([
+      expect.objectContaining({ path: 'inputs.pot1.pin', correction: null }),
+    ])
+  })
+
+  it('does not offer a correction on either diagnostic for a shared incapable pin', () => {
+    const base = profileWith()
+    const first = { ...base.inputs[0], pin: 25 }
+    const profile = profileWith({ inputs: [first, { ...first, id: 'pot1' }] })
+    const [sibling, misplaced] = describeControllerInputUses(profile).inputs
+
+    expect(sibling.issues).toEqual([
+      expect.objectContaining({ path: 'inputs.pot0.pin', correction: null }),
+    ])
+    expect(misplaced.issues).toEqual([
+      expect.objectContaining({
+        path: 'inputs.pot1.pin',
+        message: expect.stringContaining('uses IO25 for analog input'),
+        correction: null,
+      }),
+      {
+        path: 'inputs.pot1.pin',
+        message: 'IO25 is assigned to more than one input.',
+        correction: null,
+      },
+    ])
+  })
+
   it('offers no one-click pin correction for a shared pin or an exhausted board', () => {
     const base = profileWith()
     for (const pin of [33, 25]) {

@@ -229,8 +229,17 @@ function correctionFor(
   const input = profile.inputs.find((candidate) => candidate.id === inputId)
   if (!input || input.signal !== 'analog' || path !== `inputs.${inputId}.pin`
     || analogPinsForBoard(profile.board).includes(input.pin)) return null
+  // Both pin diagnostics use this path when the incapable pin is shared.
+  if (profile.inputs.filter((other) => other.pin === input.pin).length > 1) return null
   const [pin] = availableAnalogPins(profile, inputId)
-  return pin === undefined ? null : { label: `Move to ${controllerInputPinLabel(pin)}`, change: { pin } }
+  if (pin === undefined) return null
+  const candidate = {
+    ...profile,
+    inputs: profile.inputs.map((other) => other.id === inputId ? { ...other, pin } : other),
+  }
+  return validateControllerProfile(candidate).ok
+    ? { label: `Move to ${controllerInputPinLabel(pin)}`, change: { pin } }
+    : null
 }
 
 function patternLabel(patternId: string, names: Record<string, string> | undefined): string {
