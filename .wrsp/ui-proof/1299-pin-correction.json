@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "issue": "1299",
+  "route": "/PXLBLZ-IDE/studio/controllers/pin-correction-1299",
+  "operation": "At 1440 and 420 pixels, Playwright replayed a legacy IO25 input on the authenticated list read, clicked Move to IO34, observed one accepted PATCH, and reloaded with IO34 persisted. With two inputs on IO25, both incapable-pin diagnostics and the shared-pin diagnostic rendered without a Move action or a duplicate-key warning.",
+  "captures": [
+    ".wrsp/ui-proof/1299-1440-pin-repair-offered.png",
+    ".wrsp/ui-proof/1299-1440-pin-repair-applied.png",
+    ".wrsp/ui-proof/1299-1440-shared-pin-rejected.png",
+    ".wrsp/ui-proof/1299-420-pin-repair-offered.png",
+    ".wrsp/ui-proof/1299-420-pin-repair-applied.png",
+    ".wrsp/ui-proof/1299-420-shared-pin-rejected.png"
+  ],
+  "capturedAtCommit": "e7bf23ede54a25bbc404dc6eb003f06d47f585dc"
+}
