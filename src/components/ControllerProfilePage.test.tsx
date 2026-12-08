@@ -60,6 +60,11 @@ import {
 } from '@/engine/controllerDeviceWriteQueue'
 import { expectDisabledReason } from '@/components/ui/disabled-reason.testing'
 
+function wrapperRadio(group: string, option: string) {
+  return within(screen.getByRole('radiogroup', { name: group }))
+    .getByRole('radio', { name: option })
+}
+
 const READBACK_POINTS = [
   [0, 0],
   [1, 0],
@@ -1321,7 +1326,7 @@ describe('ControllerProfilePage', () => {
     render(<ControllerProfilePage profileId="ctrl-1" />)
 
     // The resting card states what the input is and what it does, not its knobs.
-    expect(screen.getByText('IO33')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'IO33' })).toBeInTheDocument()
     expect(screen.getByText('analog')).toBeInTheDocument()
     expect(screen.getByText('smooth 20%')).toBeInTheDocument()
     expect(screen.getByText('fallback 50%')).toBeInTheDocument()
@@ -1408,9 +1413,7 @@ describe('ControllerProfilePage', () => {
 
     render(<ControllerProfilePage profileId="ctrl-1" />)
 
-    // Brightness states its own scope; there is no Pattern exception yet.
-    expect(screen.getByRole('button', { name: 'Unbind Brightness' })).toBeInTheDocument()
-    expect(screen.getByText('every Pattern')).toBeInTheDocument()
+    expect(wrapperRadio('Brightness', 'IO36')).toBeChecked()
 
     fireEvent.click(screen.getByRole('button', { name: 'Use IO36 for one Pattern' }))
     expect(useControllerProfileStore.getState().profiles[0].patternBindings).toEqual([])
@@ -1431,8 +1434,7 @@ describe('ControllerProfilePage', () => {
       expect(scheduleReconciliation).toHaveBeenCalledTimes(1)
     })
 
-    // The override is stated once, in the scope of the use it overrides.
-    expect(await screen.findByText('every Pattern except Line Dancer')).toBeInTheDocument()
+    expect(wrapperRadio('Brightness', 'IO36')).toBeChecked()
     expect(screen.getByText('Line Dancer')).toBeInTheDocument()
     expect(screen.getByText(/drives exported slider/)).toBeInTheDocument()
     expect(screen.getByText('sliderSpeed')).toBeInTheDocument()
@@ -1532,210 +1534,6 @@ describe('ControllerProfilePage', () => {
     expect(screen.queryByText('Role')).not.toBeInTheDocument()
   })
 
-  it('assigns and clears hardware brightness from the input it belongs to (#772)', async () => {
-    const profile = seedProfile()
-    useControllerProfileStore.setState({
-      profiles: [{
-        ...profile,
-        inputs: [{
-          id: 'pot0',
-          pin: 33,
-          signal: 'analog',
-          smoothing: 0.2,
-          fallback: 0.5,
-          invert: false,
-        }],
-      }],
-    })
-
-    render(<ControllerProfilePage profileId="ctrl-1" />)
-
-    expect(screen.getByText('Nothing yet')).toBeInTheDocument()
-    expect(screen.getByText('no Pattern reads it yet')).toBeInTheDocument()
-
-    const wrappers = within(screen.getByRole('heading', { name: 'Wrappers' }).closest('section')!)
-    const trigger = screen.getByRole('button', { name: 'Use IO33 for a Wrapper' })
-    expect(wrappers.queryByText('Brightness')).not.toBeInTheDocument()
-    fireEvent.click(trigger)
-    const picker = screen.getByRole('group', { name: 'Wrapper for IO33' })
-    expect(within(picker).getAllByRole('button').map((button) => button.textContent))
-      .toEqual(['Brightness', 'Slow-mo', 'Dreamy', 'Cancel'])
-    fireEvent.click(within(picker).getByRole('button', { name: 'Cancel' }))
-    expect(picker).not.toBeInTheDocument()
-    expect(trigger).toHaveFocus()
-    expect(wrappers.queryByText('Brightness')).not.toBeInTheDocument()
-    fireEvent.click(trigger)
-    fireEvent.click(screen.getByRole('button', { name: /^Brightness$/ }))
-
-    await waitFor(() => {
-      expect(useControllerProfileStore.getState().profiles[0].globalTransforms
-        .find((transform) => transform.type === 'hardware-brightness'))
-        .toMatchObject({ enabled: true, inputId: 'pot0' })
-    })
-    expect(wrappers.getByText('Brightness')).toBeInTheDocument()
-    expect(wrappers.getByText('IO33')).toBeInTheDocument()
-    expect(wrappers.getAllByRole('switch').map((control) => control.getAttribute('aria-label')))
-      .toEqual(['Slow-mo', 'Dreamy', 'Power limit'])
-
-    fireEvent.click(wrappers.getByRole('button', { name: 'Unbind Brightness' }))
-
-    await waitFor(() => {
-      expect(useControllerProfileStore.getState().profiles[0].globalTransforms
-        .find((transform) => transform.type === 'hardware-brightness'))
-        .toMatchObject({ enabled: false, inputId: '' })
-    })
-    expect(wrappers.queryByText('Brightness')).not.toBeInTheDocument()
-  })
-
-  it('offers all analog inputs and moves their Wrapper assignment in one edit (#1278 U1)', async () => {
-    const base = seedProfile()
-    const analog = { signal: 'analog' as const, smoothing: 0.2, fallback: 0, invert: false }
-    const binding = {
-      id: 'binding', inputId: 'front', patternId: 'pat-line',
-      target: { kind: 'call-exported-slider' as const, name: 'sliderSpeed' },
-    }
-    useControllerProfileStore.setState({
-      profiles: [{
-        ...base,
-        inputs: [
-          { ...analog, id: 'front', pin: 33 },
-          { ...analog, id: 'side', pin: 34 },
-          { ...analog, id: 'spare', pin: 35 },
-        ],
-        globalTransforms: [
-          { id: 'brightness', type: 'hardware-brightness', mixinId: 'builtin:hardware-brightness', enabled: true, mode: 'multiply-output', inputId: 'front' },
-          { id: 'dreamy', type: 'dreamy', enabled: true, inputId: 'side' },
-        ],
-        patternBindings: [binding],
-      }],
-    })
-    render(<ControllerProfilePage profileId="ctrl-1" />)
-    const wrappers = within(screen.getByRole('heading', { name: 'Wrappers' }).closest('section')!)
-    const stored = () => useControllerProfileStore.getState().profiles[0]
-    const source = (name: string) => within(screen.getByRole('heading', { name }).closest('article')!)
-    const trigger = wrappers.getByRole('button', { name: 'Bind input to Slow-mo' })
-    fireEvent.click(trigger)
-    const picker = within(wrappers.getByRole('group', { name: 'Input for Slow-mo' }))
-    expect(picker.getAllByRole('button').map((button) => button.textContent)).toEqual([
-      'IO33 (now Brightness)', 'IO34 (now Dreamy)', 'IO35', 'Cancel',
-    ])
-    fireEvent.click(picker.getByRole('button', { name: /IO33/ }))
-    await waitFor(() => expect(stored().globalTransforms).toEqual([
-      { id: 'brightness', type: 'hardware-brightness', mixinId: 'builtin:hardware-brightness', enabled: false, mode: 'multiply-output', inputId: '' },
-      { id: 'dreamy', type: 'dreamy', enabled: true, inputId: 'side' },
-      { id: 'slow-mo', type: 'slow-mo', enabled: true, inputId: 'front' },
-    ]))
-    expect(wrappers.getByText('IO33')).toBeVisible()
-    expect(wrappers.getByText('every Pattern except pat-line')).toBeVisible()
-    expect(source('IO33').getByText('Slow-mo')).toBeVisible()
-    expect(source('IO33').getByText('every Pattern except pat-line')).toBeVisible()
-    expect(stored().patternBindings).toEqual([binding])
-
-    fireEvent.click(wrappers.getByRole('button', { name: 'Unbind Dreamy' }))
-    fireEvent.click(wrappers.getByRole('button', { name: 'Bind input to Dreamy' }))
-    const dreamyPicker = within(wrappers.getByRole('group', { name: 'Input for Dreamy' }))
-    fireEvent.click(dreamyPicker.getByRole('button', { name: 'IO33 (now Slow-mo)' }))
-    await waitFor(() => expect(stored().globalTransforms).toEqual([
-      { id: 'brightness', type: 'hardware-brightness', mixinId: 'builtin:hardware-brightness', enabled: false, mode: 'multiply-output', inputId: '' },
-      { id: 'dreamy', type: 'dreamy', enabled: true, inputId: 'front' },
-      { id: 'slow-mo', type: 'slow-mo', enabled: true },
-    ]))
-    expect(wrappers.getByText('slider, set per Pattern')).toBeVisible()
-    expect(source('IO33').getByText('Dreamy')).toBeVisible()
-    fireEvent.click(source('IO35').getByRole('button', { name: 'Use IO35 for a Wrapper' }))
-    const inputPicker = within(source('IO35').getByRole('group', { name: 'Wrapper for IO35' }))
-    fireEvent.click(inputPicker.getByRole('button', { name: 'Dreamy' }))
-    await waitFor(() => expect(stored().globalTransforms.find((transform) => transform.type === 'dreamy'))
-      .toMatchObject({ enabled: true, inputId: 'spare' }))
-    expect(source('IO35').getByText('every Pattern')).toBeVisible()
-    expect(source('IO33').queryByText('Dreamy')).not.toBeInTheDocument()
-    expect(stored().patternBindings).toEqual([binding])
-    await settleProfileAsync()
-  })
-
-  describe('Wrapper picker eligibility (#1278)', () => {
-    beforeEach(() => {
-      const profile = seedProfile()
-      useControllerProfileStore.setState({
-        profiles: [{
-          ...profile,
-          inputs: [{
-            id: 'pot0',
-            pin: 33,
-            signal: 'analog',
-            smoothing: 0.2,
-            fallback: 0.5,
-            invert: false,
-          }],
-        }],
-      })
-      render(<ControllerProfilePage profileId="ctrl-1" />)
-    })
-
-    it('keeps the Wrapper row picker closed after binding from the input card and unbinding', async () => {
-      const trigger = screen.getByRole('button', { name: 'Bind input to Slow-mo' })
-      const rowPicker = () => screen.queryByRole('group', { name: 'Input for Slow-mo' })
-      fireEvent.click(trigger)
-      expect(rowPicker()).toBeVisible()
-
-      fireEvent.click(screen.getByRole('button', { name: 'Use IO33 for a Wrapper' }))
-      const cardPicker = within(screen.getByRole('group', { name: 'Wrapper for IO33' }))
-      await act(async () => {
-        fireEvent.click(cardPicker.getByRole('button', { name: 'Slow-mo' }))
-      })
-      expect(rowPicker()).not.toBeInTheDocument()
-
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Unbind Slow-mo' }))
-      })
-      expect(rowPicker()).not.toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Bind input to Slow-mo' }))
-        .toHaveAttribute('aria-expanded', 'false')
-    })
-
-    it('keeps the input card picker closed after binding from the Wrapper row and unbinding', async () => {
-      const triggerName = 'Use IO33 for a Wrapper'
-      const cardPicker = () => screen.queryByRole('group', { name: 'Wrapper for IO33' })
-      fireEvent.click(screen.getByRole('button', { name: triggerName }))
-      expect(cardPicker()).toBeVisible()
-
-      fireEvent.click(screen.getByRole('button', { name: 'Bind input to Slow-mo' }))
-      const rowPicker = within(screen.getByRole('group', { name: 'Input for Slow-mo' }))
-      await act(async () => {
-        fireEvent.click(rowPicker.getByRole('button', { name: 'IO33' }))
-      })
-      expect(cardPicker()).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: triggerName })).not.toBeInTheDocument()
-
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Unbind Slow-mo' }))
-      })
-      expect(cardPicker()).not.toBeInTheDocument()
-      expect(screen.getByRole('button', { name: triggerName }))
-        .toHaveAttribute('aria-expanded', 'false')
-    })
-
-    it('keeps the Wrapper row picker closed when an analog input is added after the last one was removed', async () => {
-      const trigger = screen.getByRole('button', { name: 'Bind input to Slow-mo' })
-      const rowPicker = () => screen.queryByRole('group', { name: 'Input for Slow-mo' })
-      fireEvent.click(trigger)
-      expect(rowPicker()).toBeVisible()
-
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Remove IO33' }))
-      })
-      expect(trigger).toBeDisabled()
-      expect(rowPicker()).not.toBeInTheDocument()
-
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Add input' }))
-      })
-      expect(trigger).toBeEnabled()
-      expect(rowPicker()).not.toBeInTheDocument()
-      expect(trigger).toHaveAttribute('aria-expanded', 'false')
-    })
-  })
-
   it('keeps brightness reachable on an input that already drives a Pattern (#772)', async () => {
     const base = seedProfile()
     useControllerProfileStore.setState({
@@ -1762,16 +1560,17 @@ describe('ControllerProfilePage', () => {
 
     expect(screen.queryByText('Nothing yet')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Use IO33 for a Wrapper' }))
-    fireEvent.click(screen.getByRole('button', { name: /^Brightness$/ }))
+    fireEvent.click(wrapperRadio('Brightness', 'IO33'))
 
     await waitFor(() => {
       expect(useControllerProfileStore.getState().profiles[0].globalTransforms
         .find((transform) => transform.type === 'hardware-brightness'))
         .toMatchObject({ enabled: true, inputId: 'pot0' })
     })
-    expect(await screen.findByText('every Pattern except pat-line')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Use IO33 for a Wrapper' })).not.toBeInTheDocument()
+    expect(wrapperRadio('Brightness', 'IO33')).toBeChecked()
+    expect(within(screen.getByRole('heading', { name: 'IO33' }).closest('article')!)
+      .queryByText('Brightness')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Bind input|Unbind|for a Wrapper|skipped for/i })).not.toBeInTheDocument()
     expect(useControllerProfileStore.getState().profiles[0].patternBindings).toEqual([
       { id: 'b1', patternId: 'pat-line', inputId: 'pot0', target: { kind: 'call-function', name: 'triggerBurst' } },
     ])
@@ -1920,12 +1719,11 @@ describe('ControllerProfilePage', () => {
 
     // The browser flow proves native Space activation. This lighter component
     // oracle checks the semantic control, accessible name, focus, and action.
-    const brightness = screen.getByRole('button', { name: 'Use IO33 for a Wrapper' })
+    const brightness = wrapperRadio('Brightness', 'IO33')
     expect(brightness).not.toHaveAttribute('tabindex', '-1')
     brightness.focus()
     expect(brightness).toHaveFocus()
     fireEvent.click(brightness)
-    fireEvent.click(screen.getByRole('button', { name: /^Brightness$/ }))
     await waitFor(() => {
       expect(useControllerProfileStore.getState().profiles[0].globalTransforms
         .find((transform) => transform.type === 'hardware-brightness'))
@@ -1938,6 +1736,25 @@ describe('ControllerProfilePage', () => {
     fireEvent.click(adjust)
     expect(screen.getByRole('combobox', { name: 'IO33 pin' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Done adjusting IO33' })).toBeInTheDocument()
+  })
+
+  it('offers four labelled Wrapper groups on an empty profile (#1300)', async () => {
+    useControllerProfileStore.setState({ profiles: [seedProfile()], profilesLoaded: true })
+    render(<ControllerProfilePage profileId="ctrl-1" />)
+
+    for (const [name, options] of [
+      ['Slow-mo', ['Off', 'Slider']], ['Dreamy', ['Off', 'Slider']],
+      ['Brightness', ['Off']], ['Power limit', ['Off', 'On']],
+    ] as const) {
+      const row = within(screen.getByRole('radiogroup', { name }))
+      expect(row.getAllByRole('radio')).toHaveLength(options.length)
+      for (const option of options) expect(row.getByRole('radio', { name: option })).toBeInTheDocument()
+      expect(row.getByRole('radio', { name: 'Off' })).toBeChecked()
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Add an input' }))
+    expect(screen.getByRole('button', { name: 'Add input' })).toHaveFocus()
+    await waitFor(() => expect(useControllerProfileStore.getState().profiles[0].inputs).toHaveLength(1))
+    expect(screen.queryByRole('button', { name: 'Add an input' })).not.toBeInTheDocument()
   })
 
   it('does not expose the retired output declaration (#743)', () => {
@@ -3084,7 +2901,7 @@ describe('ControllerProfilePage', () => {
 
     // The cap already changes every generated Pattern, so it has to be visible
     // and reversible without first configuring an unrelated power model (#772).
-    const limitPower = screen.getByRole('switch', { name: 'Power limit' })
+    const limitPower = wrapperRadio('Power limit', 'On')
     expect(limitPower).toBeChecked()
     const slider = screen.getByRole('slider', { name: 'Power cap duty percent' })
     expect(screen.getByText('40%')).toBeInTheDocument()
@@ -3104,7 +2921,7 @@ describe('ControllerProfilePage', () => {
         .toMatchObject({ enabled: true, mode: 'direct', maxDuty: 0.15 })
     })
 
-    fireEvent.click(limitPower)
+    fireEvent.click(wrapperRadio('Power limit', 'Off'))
 
     await waitFor(() => {
       expect(useControllerProfileStore.getState().profiles[0].globalTransforms
@@ -3130,7 +2947,7 @@ describe('ControllerProfilePage', () => {
     })
 
     render(<ControllerProfilePage profileId="ctrl-1" />)
-    fireEvent.click(screen.getByRole('switch', { name: 'Power limit' }))
+    fireEvent.click(wrapperRadio('Power limit', 'On'))
     // Choosing the derived side configures the default model on the way (#786).
     fireEvent.click(await screen.findByRole('radio', { name: 'From load and budget' }))
     await screen.findByRole('textbox', { name: 'Continuous LED supply budget' })
@@ -3464,7 +3281,7 @@ describe('ControllerProfilePage', () => {
 
     render(<ControllerProfilePage profileId="ctrl-1" />)
 
-    expect(screen.getByRole('switch', { name: 'Power limit' })).not.toBeChecked()
+    expect(wrapperRadio('Power limit', 'Off')).toBeChecked()
     expect(screen.getByText('25% fixed cap')).toBeInTheDocument()
     // Off means off: no gates, fields, or dimmed-but-editable controls (#786).
     expect(screen.queryByRole('radio', { name: 'Fixed cap' })).not.toBeInTheDocument()

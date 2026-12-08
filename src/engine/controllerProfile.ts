@@ -237,6 +237,17 @@ export function withoutWrapperInput(transform: WrapperTransform): WrapperTransfo
   return rest
 }
 
+export function availableGlobalTransformId(type: GlobalTransform['type'], transforms: readonly GlobalTransform[]): string {
+  const ids = new Set(transforms.map(({ id }) => id))
+  let id: string = type
+  for (let index = transforms.length; ids.has(id); index += 1) id = `${type}${index}`
+  return id
+}
+
+export function unassignedHardwareBrightness(id: string): Extract<GlobalTransform, { type: 'hardware-brightness' }> {
+  return { id, type: 'hardware-brightness', enabled: false, mixinId: 'builtin:hardware-brightness', inputId: '', mode: 'multiply-output' }
+}
+
 /** Point one profile-wide use at an input, or release the use with `null`,
  * keeping the profile one to one (#1278). The input leaves every other use:
  * Brightness turns off, and another Wrapper keeps its on state and slider. A
@@ -265,9 +276,7 @@ export function bindGlobalInputUse(
   if (use === 'hardware-brightness' || inputId === null || next.some((transform) => transform.type === use)) {
     return next
   }
-  const ids = new Set(next.map((transform) => transform.id))
-  let id: string = use
-  for (let index = next.length; ids.has(id); index += 1) id = `${use}${index}`
+  const id = availableGlobalTransformId(use, next)
   return [...next, { id, type: use, enabled: true, inputId }]
 }
 

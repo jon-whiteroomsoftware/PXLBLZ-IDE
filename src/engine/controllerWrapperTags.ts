@@ -1,9 +1,7 @@
 import type {
-  ControllerInput,
   ControllerProfile,
   ControllerWrapperOutcome,
   ControllerWrapperType,
-  GlobalInputUse,
 } from './controllerProfile'
 import { readStoredArtifactSignature } from './controllerProfilePassRecipe'
 import { savedControllerWrapperOutcome, type ControllerPushRecord } from './controllerPushRecord'
@@ -173,79 +171,8 @@ export const TIMING_WRAPPER_NAMES: Record<ControllerWrapperType, string> = {
   dreamy: 'Dreamy',
 }
 
-export const WRAPPER_INPUT_NAMES: Record<GlobalInputUse, string> = {
-  'hardware-brightness': 'Brightness',
-  ...TIMING_WRAPPER_NAMES,
-}
-
 export function wrapperEnabled(profile: ControllerProfile, type: ControllerWrapperType): boolean {
   return profile.globalTransforms.some((transform) => transform.type === type && transform.enabled)
-}
-
-/** The assigned input and the scope shared by the Wrapper row and input card. */
-export function wrapperRowSource(
-  profile: ControllerProfile,
-  type: ControllerWrapperType,
-  patternNames: Readonly<Record<string, string>> = {},
-): { input: ControllerInput; scope: string } | null {
-  const transform = profile.globalTransforms.find((entry) => entry.type === type && entry.enabled)
-  if (transform?.type !== type) return null
-  const input = profile.inputs.find(({ id }) => id === transform.inputId)
-  if (!input) return null
-  const exceptions = new Set(profile.patternBindings
-    .filter(({ inputId }) => inputId === input.id)
-    .map(({ patternId }) => patternNames[patternId]?.trim() || patternId))
-  const scope = exceptions.size
-    ? `every Pattern except ${[...exceptions].join(', ')}`
-    : 'every Pattern'
-  return { input, scope }
-}
-
-export function wrapperBindingChoices(profile: ControllerProfile, type: ControllerWrapperType) {
-  const assigned = new Map<string, GlobalInputUse>()
-  const brightness = brightnessRowInput(profile)
-  if (brightness) assigned.set(brightness.id, 'hardware-brightness')
-  for (const wrapper of TIMING_ORDER) {
-    if (wrapper === type) continue
-    const source = wrapperRowSource(profile, wrapper)
-    if (source) assigned.set(source.input.id, wrapper)
-  }
-  return profile.inputs.filter(({ signal }) => signal === 'analog').map((input) => {
-    const current = assigned.get(input.id)
-    return {
-      id: input.id,
-      label: `IO${input.pin}${current ? ` (now ${WRAPPER_INPUT_NAMES[current]})` : ''}`,
-    }
-  })
-}
-
-export function brightnessRowInput(profile: ControllerProfile): ControllerInput | null {
-  const brightness = profile.globalTransforms.find(
-    (transform) => transform.type === 'hardware-brightness' && transform.enabled,
-  )
-  if (brightness?.type !== 'hardware-brightness') return null
-  return profile.inputs.find((input) => input.id === brightness.inputId) ?? null
-}
-
-export function skippedProgramIdsByWrapper(
-  rows: readonly WrapperTagEvidence[],
-  profile: ControllerProfile,
-): Record<ControllerWrapperType, string[]> {
-  const result: Record<ControllerWrapperType, string[]> = { 'slow-mo': [], dreamy: [] }
-  const enabled = TIMING_ORDER.filter((wrapper) => wrapperEnabled(profile, wrapper))
-  if (enabled.length === 0) return result
-
-  for (const row of rows) {
-    if (row.kind !== 'pattern') continue
-    const outcome = savedControllerWrapperOutcome(row.record, row.programId)
-    if (!outcome) continue
-    for (const wrapper of enabled) {
-      if (outcome.skipped[wrapper] && !outcome.applied.includes(wrapper)) {
-        result[wrapper].push(row.programId)
-      }
-    }
-  }
-  return result
 }
 
 export function showsTimingLine(profile: ControllerProfile, showCount: number): string | null {

@@ -232,10 +232,12 @@ a chip opens pin, smoothing, fallback, invert and remove controls. Inputs are
 created here and do not assign Wrappers.
 
 **Wrappers.** All four rows are visible. Each row is one choice in aligned
-columns. Slow-mo and Dreamy offer Off, Slider or an input. Brightness offers
-Off or an input. Power limit offers Off or On above its existing settings.
-An input drives one Wrapper. Choosing an occupied input moves it and leaves
-the previous Wrapper on Slider or Off, as appropriate.
+columns. Slow-mo and Dreamy offer Off, Slider or one pin in pin order.
+Brightness offers Off or one pin, with no Slider. If there are no inputs,
+its Add an input cue invokes the Inputs section's own Add input action.
+Power limit offers Off or On above its existing settings. An input drives
+one Wrapper. Choosing an occupied input moves it in one update. The previous
+Wrapper returns to Slider for Slow-mo and Dreamy, or Off for Brightness.
 
 **Pattern bindings.** An independent section attaches a Pattern's own Control
 to one input. Keep the existing target kinds and fields. If that input also

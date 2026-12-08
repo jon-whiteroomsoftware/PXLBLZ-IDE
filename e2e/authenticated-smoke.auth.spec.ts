@@ -1174,17 +1174,11 @@ test('edits and persists a Controller input use across responsive and keyboard f
   await expect(page.getByText('Nothing yet').first()).toBeVisible()
 
   // Assigning brightness from the keyboard writes the real transform.
-  const frontBrightness = page.getByRole('button', { name: 'Use IO33 for a Wrapper' })
-  await frontBrightness.focus()
-  await expect(frontBrightness).toBeFocused()
-  await frontBrightness.press('Space')
-  await expect(frontBrightness).toHaveAttribute('aria-expanded', 'true')
-  const brightnessOption = page.getByRole('button', { name: 'Brightness', exact: true })
-  await page.keyboard.press('Tab')
-  await expect(brightnessOption).toBeFocused()
-  await brightnessOption.press('Enter')
-  await expect(page.getByRole('button', { name: 'Unbind Brightness', exact: true })).toBeVisible()
-  await expect(page.getByText('every Pattern', { exact: true })).toBeVisible()
+  const bright = (choice: string) => page.getByRole('radiogroup', { name: 'Brightness', exact: true })
+    .getByRole('radio', { name: choice, exact: true })
+  await bright('Off').press('ArrowRight')
+  await expect(bright('IO33')).toBeFocused()
+  await expect(bright('IO33')).toBeChecked()
 
   const brightnessTransform = async () => {
     const response = await page.context().request.get('/api/controllers')
@@ -1214,18 +1208,17 @@ test('edits and persists a Controller input use across responsive and keyboard f
     .toBe(true)
 
   await page.reload()
-  await expect(page.getByRole('button', { name: 'Unbind Brightness from IO33' })).toBeVisible()
+  await expect(bright('IO33')).toBeChecked()
 
   // Moving Brightness releases the previous pin.
-  await page.getByRole('button', { name: 'Use IO34 for a Wrapper' }).click()
-  await brightnessOption.click()
-  await expect(page.getByRole('button', { name: 'Unbind Brightness from IO33' })).toHaveCount(0)
+  await bright('IO34').check()
+  await expect(bright('IO33')).not.toBeChecked()
   await expect(page.getByText('Nothing yet', { exact: true })).toBeVisible()
   await expect.poll(async () => (await brightnessTransform())?.transform)
     .toMatchObject({ enabled: true, inputId: 'pot1' })
 
   await page.reload()
-  await expect(page.getByRole('button', { name: 'Unbind Brightness from IO34' })).toBeVisible()
+  await expect(bright('IO34')).toBeChecked()
 
   // The browser stays wide while the authoring pane narrows, matching a user
   // dragging the adjacent pane splitter. Column count must follow this pane,
@@ -1257,11 +1250,11 @@ test('edits and persists a Controller input use across responsive and keyboard f
     () => profilePage.evaluate((node) => node.scrollWidth - node.clientWidth),
     'Controller Profile content should fit its center pane at 390px',
   ).toBeLessThanOrEqual(1)
-  const limitPower = page.getByRole('switch', { name: 'Power limit' })
+  const limitPower = page.getByRole('radiogroup', { name: 'Power limit' }).getByRole('radio', { name: 'On', exact: true })
   await limitPower.scrollIntoViewIfNeeded()
   await expect(limitPower).toBeInViewport({ ratio: 1 })
   const adjustFrontPot = page.getByRole('button', { name: 'Adjust IO33' })
-  await adjustFrontPot.scrollIntoViewIfNeeded()
+  await adjustFrontPot.evaluate((button) => button.scrollIntoView({ block: 'center' }))
   await expect(adjustFrontPot).toBeInViewport({ ratio: 1 })
 })
 
@@ -1368,7 +1361,7 @@ test('saved Pattern freshness follows the full profile through a real managed ov
   await expect(page.getByRole('table', { name: 'Patterns', exact: true })).toBeVisible()
   await expect(page.getByLabel(/^Current:/)).toBeVisible()
 
-  await page.getByRole('switch', { name: 'Power limit' }).check()
+  await page.getByRole('radiogroup', { name: 'Power limit' }).getByRole('radio', { name: 'On', exact: true }).check()
   const pushAgain = page.getByLabel(/^Push again:/)
   await expect(pushAgain).toBeVisible()
   const badgeGeometry = await pushAgain.evaluate((badge) => {

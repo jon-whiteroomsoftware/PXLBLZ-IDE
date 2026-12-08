@@ -848,14 +848,15 @@ designed as one signal in #777.
 Validation errors partition to the input that owns them
 (`inputs.<id>.` / `patternBindings.<id>.*` path prefixes) and render on that
 card. The authenticated writer rejects non-analog signals, incapable pins
-and duplicate pins before writing any of the requested edits. Brightness
-assignment writes the single seeded `hardware-brightness` transform's
-`enabled`/`inputId`. Removing its input clears that transform in the same
-write. When a Pattern binding and hardware brightness name
-the same input, the recipe emits only the binding for that Pattern; the
-input's use states that scope (`every Pattern except Caustics`). An input's
-**Use for a Wrapper** picker offers Brightness. The Wrappers section shows
-Brightness while the transform names an existing input and offers Unbind.
+and duplicate pins before writing any of the requested edits.
+
+The Wrappers section always shows Slow-mo, Dreamy, Brightness and Power
+limit. `controllerWrapperChoice.ts` projects the stored transform to a
+radio choice and computes the next profile. Choosing a pin takes it from
+its old Wrapper in the same write. Brightness can be assigned even when an
+older profile has no Brightness transform. Input cards show Pattern uses,
+not Wrapper assignments. For the one-to-one and Pattern opt-out rules,
+see the [Controller Wrappers contract](contracts/controller-wrappers.md).
 
 `normalizeControllerInputs` strips the retired `name` and `role` on read
 and before input writes. Valid profiles from before #1299 keep their

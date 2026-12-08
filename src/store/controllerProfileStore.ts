@@ -21,6 +21,7 @@ import {
 } from '@/engine/controllerProfileJoin'
 import {
   bindGlobalInputUse,
+  unassignedHardwareBrightness,
   availableAnalogPins,
   normalizeControllerInputs,
   withControllerFirmwareUpdateReport,
@@ -34,6 +35,7 @@ import {
   type GlobalTransform,
   type PatternBinding,
 } from '@/engine/controllerProfile'
+import { chooseWrapper, type WrapperChoice } from '@/engine/controllerWrapperChoice'
 import { useControllerStore } from '@/store/controllerStore'
 import { canonicalControllerDeviceId, sameControllerDeviceId } from '@/engine/controllerIdentity'
 
@@ -78,6 +80,7 @@ interface ControllerProfileState {
   removeInput: (profileId: string, inputId: string) => Promise<void>
   toggleGlobalTransform: (profileId: string, transformId: string, enabled: boolean) => Promise<void>
   setWrapperEnabled: (profileId: string, type: ControllerWrapperType, enabled: boolean) => Promise<void>
+  setWrapperChoice: (profileId: string, use: GlobalInputUse, choice: WrapperChoice) => Promise<void>
   /** Point the profile's single hardware-brightness transform at an input, or
    * disable it with `null`. One transform per profile makes this exclusive. */
   assignHardwareBrightness: (profileId: string, inputId: string | null) => Promise<void>
@@ -147,14 +150,7 @@ export function defaultControllerProfile(seed: {
     },
     inputs: [],
     globalTransforms: [
-      {
-        id: 'hardware-brightness',
-        type: 'hardware-brightness',
-        enabled: false,
-        mixinId: 'builtin:hardware-brightness',
-        inputId: '',
-        mode: 'multiply-output',
-      },
+      unassignedHardwareBrightness('hardware-brightness'),
       {
         id: 'power-cap',
         type: 'power-cap',
@@ -622,6 +618,13 @@ export const useControllerProfileStore = create<ControllerProfileState>()((set, 
 
   assignHardwareBrightness: async (profileId, inputId) => {
     await get().bindWrapperInput(profileId, 'hardware-brightness', inputId)
+  },
+
+  setWrapperChoice: async (profileId, use, choice) => {
+    const profile = get().profiles.find((candidate) => candidate.id === profileId)
+    if (!profile) return
+    const next = chooseWrapper(profile, use, choice)
+    if (next !== profile) await get().updateProfile(profileId, { globalTransforms: next.globalTransforms })
   },
 
   bindWrapperInput: async (profileId, use, inputId) => {

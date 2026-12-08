@@ -270,7 +270,7 @@ test('moving a Wrapper Control during an in-flight rewrite adds no queued pass (
   }, action)
   await relay('holdSaves')
   try {
-    await page.getByRole('switch', { name: 'Power limit', exact: true }).check()
+    await page.getByRole('radiogroup', { name: 'Power limit', exact: true }).getByRole('radio', { name: 'On', exact: true }).check()
     await expect.poll(() => relay('waitingSaveIds')).toEqual([rewriteTarget.id])
     const inFlight = { starts: 1, passes: 1, pending: 1 }
     expect(await observeRewrite()).toEqual(inFlight)

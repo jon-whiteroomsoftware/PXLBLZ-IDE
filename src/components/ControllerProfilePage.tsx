@@ -1,5 +1,5 @@
 import { controllerMacAddress } from '@/engine/controllerIdentity'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type React from 'react'
 import { NumberField as UiNumberField } from '@/components/ui/number-field'
 import { DraftTextField } from '@/components/ui/draft-text-field'
@@ -11,26 +11,16 @@ import {
   CONTROLLER_WRAPPER_TYPES,
   availableAnalogPins,
   controllerInputPinLabel,
+  wrapperInputsFor,
   type ControllerBindingTarget,
   type ControllerInput,
   type ControllerProfile,
-  type ControllerWrapperType,
   type GlobalInputUse,
   type PowerCapTransform,
   type PatternBinding,
 } from '@/engine/controllerProfile'
-import { savedBindingKeysByProgramId } from '@/engine/controllerSavedPrograms'
-import {
-  brightnessRowInput,
-  savedRowDomId,
-  skippedProgramIdsByWrapper,
-  TIMING_WRAPPER_NAMES,
-  WRAPPER_INPUT_NAMES,
-  wrapperBindingChoices,
-  wrapperEnabled,
-  wrapperRowSource,
-  type WrapperTagEvidence,
-} from '@/engine/controllerWrapperTags'
+import { TIMING_WRAPPER_NAMES } from '@/engine/controllerWrapperTags'
+import { wrapperChoiceFor, wrapperInputOptions, type WrapperChoice } from '@/engine/controllerWrapperChoice'
 import {
   describeControllerInputUses,
   type ControllerInputPresentation,
@@ -61,7 +51,6 @@ import {
   controllerProfileLiveReadKey,
   useControllerProfileLiveStore,
 } from '@/store/controllerProfileLiveStore'
-import { useControllerSavedProgramsLiveStore } from '@/store/controllerSavedProgramsLiveStore'
 import { useMapStore } from '@/store/mapStore'
 import { DEMOS } from '@/pixelblaze/stock/patterns'
 import {
@@ -347,8 +336,6 @@ function SmallButton({
   ariaLabel,
   icon,
   buttonRef,
-  expanded,
-  wrap = false,
   danger = false,
 }: {
   label: string
@@ -358,8 +345,6 @@ function SmallButton({
   ariaLabel?: string
   icon?: React.ReactNode
   buttonRef?: React.Ref<HTMLButtonElement>
-  expanded?: boolean
-  wrap?: boolean
   danger?: boolean
 }) {
   return (
@@ -369,10 +354,9 @@ function SmallButton({
       size="xs"
       variant="ghost"
       aria-label={ariaLabel}
-      aria-expanded={expanded}
       className={danger
         ? 'border border-zinc-700 bg-zinc-900/70 text-xs text-zinc-300 hover:border-red-400/55 hover:bg-red-950/25 hover:text-red-300 disabled:opacity-35'
-        : `${sectionActionButtonClass}${wrap ? ' h-auto min-h-6 max-w-full whitespace-normal [overflow-wrap:anywhere]' : ''}`}
+        : sectionActionButtonClass}
       disabled={disabled}
       onClick={onClick}
       onKeyDown={keepNativeButtonSpace}
@@ -390,146 +374,50 @@ function keepNativeButtonSpace(event: React.KeyboardEvent<HTMLButtonElement>) {
   if (event.code === 'Space') event.stopPropagation()
 }
 
-function Switch({
-  checked,
-  onChange,
-  ariaLabel,
-}: {
-  checked: boolean
-  onChange: (checked: boolean) => void
-  ariaLabel: string
-}) {
-  return (
-    <label className="relative inline-flex cursor-pointer select-none items-center">
-      {/* The real checkbox covers the whole switch, so the click, focus, and
-          keyboard all land on the control itself rather than on decoration. */}
-      <input
-        type="checkbox"
-        role="switch"
-        className="peer absolute inset-0 z-10 m-0 h-full w-full cursor-pointer appearance-none opacity-0"
-        aria-label={ariaLabel}
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-      />
-      <span
-        aria-hidden
-        className="relative h-3.5 w-[26px] shrink-0 rounded-full bg-zinc-800 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-2.5 after:w-2.5 after:rounded-full after:bg-zinc-500 after:transition-transform after:content-[''] peer-checked:bg-live/25 peer-checked:after:translate-x-3 peer-checked:after:bg-live peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-live"
-      />
-    </label>
-  )
-}
+const wrapperOff = { value: 'off', label: 'Off' } as const
+const wrapperSlider = { value: 'slider', label: 'Slider' } as const
 
-function WrapperRow({ name, toggle, source, action }: {
+function WrapperChoiceRow<Choice extends string>({
+  name, options, selected, onSelect, supplement,
+}: {
   name: string
-  toggle?: React.ReactNode
-  source?: React.ReactNode
-  action?: React.ReactNode
+  options: ReadonlyArray<{ value: Choice; label: string } | null>
+  selected: Choice
+  onSelect: (choice: Choice) => void
+  supplement?: React.ReactNode
 }) {
+  const nameId = useId()
   return (
-    <div className="grid grid-cols-[26px_minmax(0,1fr)] items-center gap-x-3 border-t border-seam/70 py-2">
-      <span className="flex">{toggle}</span>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span className="min-w-20 text-sm font-medium text-zinc-200">{name}</span>
-        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1 font-mono text-[11.5px] text-zinc-400">
-          {source}
-        </span>
-        {action && <span className="ml-auto">{action}</span>}
+    <div className="grid items-start gap-1.5 border-t border-seam/70 py-2 min-[561px]:grid-cols-[6.75rem_minmax(0,1fr)]">
+      <span id={nameId} className="text-sm font-medium text-zinc-200 min-[561px]:pt-1">{name}</span>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+        <div role="radiogroup" aria-labelledby={nameId} className="flex min-w-0 flex-wrap gap-1.5">
+          {options.map((option) => option ? (
+            <label key={option.value} className="relative shrink-0">
+              <input
+                className="peer absolute inset-0 z-10 m-0 size-full cursor-pointer opacity-0"
+                type="radio"
+                name={nameId}
+                value={option.value}
+                checked={selected === option.value}
+                onChange={() => onSelect(option.value)}
+              />
+              <span
+                className={`flex h-7 w-14 cursor-pointer items-center justify-center rounded-md border border-zinc-800 font-mono text-xs text-zinc-400 hover:border-zinc-600 hover:text-zinc-200 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-live min-[561px]:w-[3.875rem] ${
+                  option.value === 'off'
+                    ? 'peer-checked:border-zinc-600 peer-checked:bg-zinc-900 peer-checked:text-zinc-100'
+                    : 'peer-checked:border-live/60 peer-checked:bg-live/5 peer-checked:text-live'
+                }`}
+              >
+                {option.label}
+              </span>
+            </label>
+          ) : <span key="slider-gap" aria-hidden className="w-14 shrink-0 min-[561px]:w-[3.875rem]" />)}
+        </div>
+        {supplement}
       </div>
     </div>
   )
-}
-
-function TimingWrapperRow({ profile, type, source, skipped, onToggle, onBind }: {
-  profile: ControllerProfile
-  type: ControllerWrapperType
-  source: ReturnType<typeof wrapperRowSource>
-  skipped: readonly string[]
-  onToggle: (enabled: boolean) => void
-  onBind: (inputId: string | null) => void
-}) {
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const trigger = useRef<HTMLButtonElement>(null)
-  const enabled = wrapperEnabled(profile, type)
-  const name = TIMING_WRAPPER_NAMES[type]
-  const choices = wrapperBindingChoices(profile, type)
-  const canBind = !source && choices.length > 0
-  if (pickerOpen && !canBind) setPickerOpen(false)
-  const expanded = pickerOpen && canBind
-  const closePicker = () => {
-    setPickerOpen(false)
-    trigger.current?.focus()
-  }
-  return (
-    <>
-      <WrapperRow
-        name={name}
-        toggle={<Switch ariaLabel={name} checked={enabled} onChange={onToggle} />}
-        source={enabled && (
-          <>
-            {source?.input.signal === 'analog' ? (
-              <>
-                <span>{controllerInputPinLabel(source.input.pin)}</span>
-                <span className="[overflow-wrap:anywhere]">{source.scope}</span>
-              </>
-            ) : (
-              <span>slider, set per Pattern</span>
-            )}
-            {skipped.length > 0 && (
-              <button
-                type="button"
-                aria-label={`${skipped.length} skipped for ${name}`}
-                className="rounded-sm text-amber-400 underline decoration-amber-400/40 underline-offset-2 hover:text-amber-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-live"
-                onClick={() => focusSkippedPrograms(type, skipped)}
-                onKeyDown={keepNativeButtonSpace}
-              >
-                {skipped.length} skipped
-              </button>
-            )}
-          </>
-        )}
-        action={(
-          <SmallButton
-            label={source ? 'Unbind' : 'Bind input'}
-            ariaLabel={source ? `Unbind ${name}` : `Bind input to ${name}`}
-            buttonRef={trigger}
-            disabled={!source && choices.length === 0}
-            expanded={source ? undefined : expanded}
-            onClick={() => {
-              if (source) onBind(null)
-              else setPickerOpen(!expanded)
-            }}
-          />
-        )}
-      />
-      {expanded && (
-        <div role="group" aria-label={`Input for ${name}`} className="flex flex-wrap items-center gap-2 pb-2 pl-[38px]">
-          {choices.map(({ id, label }) => (
-            <SmallButton key={id} label={label} wrap onClick={() => {
-              closePicker()
-              onBind(id)
-            }} />
-          ))}
-          <SmallButton label="Cancel" onClick={closePicker} />
-        </div>
-      )}
-    </>
-  )
-}
-
-function focusSkippedPrograms(wrapper: ControllerWrapperType, programIds: readonly string[]) {
-  const tags: HTMLElement[] = []
-  for (const programId of programIds) {
-    const row = document.getElementById(savedRowDomId(programId))
-    const tag = row?.querySelector<HTMLElement>(`[data-skipped-wrapper="${wrapper}"]`)
-    if (!row || !tag) continue
-    tags.push(tag)
-    row.animate?.(
-      [{ backgroundColor: 'rgb(245 158 11 / 0.22)' }, { backgroundColor: 'rgb(245 158 11 / 0)' }],
-      { duration: 1600, easing: 'ease-out' },
-    )
-  }
-  tags.sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
-  tags[0]?.focus()
 }
 
 function ProfileStatus({
@@ -806,16 +694,12 @@ function PowerSection({
 
   return (
     <div>
-      <WrapperRow
+      <WrapperChoiceRow
         name="Power limit"
-        source={summaryLabel}
-        toggle={(
-          <Switch
-            ariaLabel="Power limit"
-            checked={capEnabled}
-            onChange={(enabled) => onEdit({ type: 'set-cap-enabled', enabled })}
-          />
-        )}
+        options={[wrapperOff, { value: 'on', label: 'On' }]}
+        selected={capEnabled ? 'on' : 'off'}
+        onSelect={(choice) => onEdit({ type: 'set-cap-enabled', enabled: choice === 'on' })}
+        supplement={<span className="font-mono text-[11.5px] text-zinc-400 max-[560px]:basis-full">{summaryLabel}</span>}
       />
       {capEnabled && (
         <div className="pb-3 pl-[38px] pt-2">
@@ -1301,26 +1185,17 @@ function PatternUseEditor({
   )
 }
 
-type TimingWrapperUse = {
-  kind: 'timing-wrapper'
-  wrapper: ControllerWrapperType
-  label: string
-  scope: string
-  state: 'live' | 'blocked'
-}
-
-type InputCardUse = ControllerInputUse | TimingWrapperUse
+type InputCardUse = Exclude<ControllerInputUse, { kind: 'brightness' }>
 
 function InputCard({
   profile,
   input,
   presentation,
-  timingUse,
+  drivesTimingWrapper,
   patternOptions,
   online,
   onUpdateInput,
   onRemoveInput,
-  onBindWrapper,
   onAddPatternUse,
   onUpdateBinding,
   onRemoveBinding,
@@ -1328,20 +1203,17 @@ function InputCard({
   profile: ControllerProfile
   input: ControllerInput
   presentation: ControllerInputPresentation
-  timingUse?: TimingWrapperUse
+  drivesTimingWrapper: boolean
   patternOptions: SelectOption<string>[]
   online: boolean
   onUpdateInput: (changes: Partial<ControllerInput>) => void
   onRemoveInput: () => void
-  onBindWrapper: (wrapper: GlobalInputUse, inputId: string | null) => void
   onAddPatternUse: (patternId: string) => void
   onUpdateBinding: (bindingId: string, changes: Partial<PatternBinding>) => void
   onRemoveBinding: (bindingId: string) => void
 }) {
   const [adjusting, setAdjusting] = useState(false)
   const [draftOpen, setDraftOpen] = useState(false)
-  const [wrapperPickerOpen, setWrapperPickerOpen] = useState(false)
-  const wrapperPickerTrigger = useRef<HTMLButtonElement>(null)
   const patternUseTrigger = useRef<HTMLButtonElement>(null)
   const [editingBindingId, setEditingBindingId] = useState<string | null>(null)
   const inputLabel = presentation.pin
@@ -1351,15 +1223,11 @@ function InputCard({
   }))
   const pinTone = presentation.state === 'error'
     ? 'text-red-400'
-    : presentation.state === 'live' || timingUse?.state === 'live'
+    : presentation.state === 'live' || drivesTimingWrapper
       ? 'text-live'
       : 'text-zinc-500'
-  const uses = timingUse
-    ? [timingUse, ...presentation.uses.filter((use) => use.kind !== 'none')]
-    : presentation.uses
-  const canAssignWrapper = !presentation.brightnessAssigned && !timingUse
-  if (wrapperPickerOpen && !canAssignWrapper) setWrapperPickerOpen(false)
-  const wrapperOptions: readonly GlobalInputUse[] = ['hardware-brightness', ...CONTROLLER_WRAPPER_TYPES]
+  const uses = presentation.uses.filter((use): use is InputCardUse =>
+    use.kind === 'pattern' || (use.kind === 'none' && !drivesTimingWrapper))
 
   return (
     <article
@@ -1458,7 +1326,6 @@ function InputCard({
             onToggleEditing={(bindingId) => setEditingBindingId((current) => (
               current === bindingId ? null : bindingId
             ))}
-            onBindWrapper={onBindWrapper}
             onUpdateBinding={onUpdateBinding}
             onRemoveBinding={onRemoveBinding}
           />
@@ -1528,44 +1395,12 @@ function InputCard({
           <div className="mt-2 grid gap-x-4 [grid-template-columns:var(--gut)_minmax(0,1fr)]">
             <span />
             <div className="flex flex-wrap items-center gap-2">
-              {canAssignWrapper && (
-                <SmallButton
-                  label="Use for a Wrapper"
-                  ariaLabel={`Use ${inputLabel} for a Wrapper`}
-                  icon={<Plus {...controlIcon} aria-hidden />}
-                  buttonRef={wrapperPickerTrigger}
-                  expanded={wrapperPickerOpen}
-                  onClick={() => setWrapperPickerOpen((open) => !open)}
-                />
-              )}
-              {canAssignWrapper && wrapperPickerOpen && (
-                <div
-                  role="group"
-                  aria-label={`Wrapper for ${inputLabel}`}
-                  className="flex flex-wrap items-center gap-2"
-                >
-                  {wrapperOptions.map((wrapper) => (
-                    <SmallButton key={wrapper} label={WRAPPER_INPUT_NAMES[wrapper]} onClick={() => {
-                      setWrapperPickerOpen(false)
-                      patternUseTrigger.current?.focus()
-                      onBindWrapper(wrapper, input.id)
-                    }} />
-                  ))}
-                  <SmallButton label="Cancel" onClick={() => {
-                    setWrapperPickerOpen(false)
-                    wrapperPickerTrigger.current?.focus()
-                  }} />
-                </div>
-              )}
               <SmallButton
                 label="Use for one Pattern"
                 ariaLabel={`Use ${inputLabel} for one Pattern`}
                 icon={<Plus {...controlIcon} aria-hidden />}
                 buttonRef={patternUseTrigger}
-                onClick={() => {
-                  setWrapperPickerOpen(false)
-                  setDraftOpen(true)
-                }}
+                onClick={() => setDraftOpen(true)}
               />
             </div>
           </div>
@@ -1591,7 +1426,6 @@ function UseBlock({
   online,
   editing,
   onToggleEditing,
-  onBindWrapper,
   onUpdateBinding,
   onRemoveBinding,
 }: {
@@ -1605,7 +1439,6 @@ function UseBlock({
   online: boolean
   editing: boolean
   onToggleEditing: (bindingId: string) => void
-  onBindWrapper: (wrapper: GlobalInputUse, inputId: string | null) => void
   onUpdateBinding: (bindingId: string, changes: Partial<PatternBinding>) => void
   onRemoveBinding: (bindingId: string) => void
 }) {
@@ -1618,26 +1451,6 @@ function UseBlock({
       >
         <div className="text-[13.5px] text-zinc-400">{use.label}</div>
         <div className="mt-px font-mono text-[11.5px] text-zinc-500">{use.detail}</div>
-      </UseRow>
-    )
-  }
-
-  if (use.kind === 'brightness' || use.kind === 'timing-wrapper') {
-    return (
-      <UseRow
-        index={index}
-        count={count}
-        traceColor={traceColorFor(inputState, use.state === 'live')}
-        right={(
-          <SmallButton
-            ariaLabel={`Unbind ${use.label} from ${inputName}`}
-            label="Unbind"
-            onClick={() => onBindWrapper(use.kind === 'brightness' ? 'hardware-brightness' : use.wrapper, null)}
-          />
-        )}
-      >
-        <div className="text-[13.5px] font-medium tracking-[-0.005em] text-zinc-100">{use.label}</div>
-        <div className="mt-px font-mono text-[11.5px] text-zinc-500">{use.scope}</div>
       </UseRow>
     )
   }
@@ -1704,12 +1517,12 @@ export function ControllerProfilePage({ profileId }: { profileId: string }) {
   const addInput = useControllerProfileStore((state) => state.addInput)
   const updateInput = useControllerProfileStore((state) => state.updateInput)
   const removeInput = useControllerProfileStore((state) => state.removeInput)
-  const bindWrapperInput = useControllerProfileStore((state) => state.bindWrapperInput)
+  const setWrapperChoice = useControllerProfileStore((state) => state.setWrapperChoice)
+  const addInputButton = useRef<HTMLButtonElement>(null)
   const addPatternBinding = useControllerProfileStore((state) => state.addPatternBinding)
   const updatePatternBinding = useControllerProfileStore((state) => state.updatePatternBinding)
   const removePatternBinding = useControllerProfileStore((state) => state.removePatternBinding)
   const editPower = useControllerProfileStore((state) => state.editPower)
-  const setWrapperEnabled = useControllerProfileStore((state) => state.setWrapperEnabled)
   const controllers = useControllerStore((state) => state.controllers)
   const transformArtifacts = useControllerStore((state) => state.lastTransformArtifacts)
   const userPatterns = usePatternStore((state) => state.userPatterns)
@@ -1730,7 +1543,6 @@ export function ControllerProfilePage({ profileId }: { profileId: string }) {
   const liveProfileRead = useControllerProfileLiveStore((state) => (
     profileRefreshId ? state.readsByProfile[profileRefreshId] : undefined
   ))
-  const savedProgramsRead = useControllerSavedProgramsLiveStore((state) => state.readsByProfile[profileId])
 
   useEffect(() => {
     if (profileRefreshId && liveIp) {
@@ -1799,36 +1611,9 @@ export function ControllerProfilePage({ profileId }: { profileId: string }) {
   const usesView = describeControllerInputUses(profile, { patternNames })
   const [freePin] = availableAnalogPins(profile)
   const presentationById = new Map(usesView.inputs.map((entry) => [entry.inputId, entry]))
-  const brightness = brightnessRowInput(profile)
-  const timingRows = CONTROLLER_WRAPPER_TYPES.map((type) => ({ type, source: wrapperRowSource(profile, type, patternNames) }))
-  const timingUseByInput = new Map<string, TimingWrapperUse>()
-  for (const { type, source } of timingRows) {
-    if (!source) continue
-    timingUseByInput.set(source.input.id, {
-      kind: 'timing-wrapper',
-      wrapper: type,
-      label: TIMING_WRAPPER_NAMES[type],
-      scope: source.scope,
-      state: source.input.signal === 'analog' ? 'live' : 'blocked',
-    })
-  }
-  const bind = (type: GlobalInputUse, inputId: string | null) => void bindWrapperInput(profile.id, type, inputId)
-  const savedWrapperRows: WrapperTagEvidence[] = []
-  if (liveIp && savedProgramsRead?.hasSnapshot
-    && savedProgramsRead.controllerId === liveIp && savedProgramsRead.liveEpoch === liveEpoch) {
-    const bindingByProgramId = savedBindingKeysByProgramId(savedProgramsRead.bindings[liveIp] ?? {})
-    const records = savedProgramsRead.pushRecords[liveIp]
-    for (const { id } of savedProgramsRead.programs) {
-      const bindingKey = bindingByProgramId.get(id)
-      if (!bindingKey) continue
-      savedWrapperRows.push({
-        programId: id,
-        kind: bindingKey.startsWith('show:') ? 'show' : 'pattern',
-        record: records?.[bindingKey],
-      })
-    }
-  }
-  const skippedByWrapper = skippedProgramIdsByWrapper(savedWrapperRows, profile)
+  const inputOptions = wrapperInputOptions(profile)
+  const timingInputIds = new Set(Object.values(wrapperInputsFor(profile)).map((input) => input.id))
+  const selectWrapper = (use: GlobalInputUse, choice: WrapperChoice) => void setWrapperChoice(profile.id, use, choice)
 
   return (
     <div data-testid="controller-profile-page" className="h-full overflow-y-auto bg-zinc-950 text-zinc-200">
@@ -1854,17 +1639,34 @@ export function ControllerProfilePage({ profileId }: { profileId: string }) {
         title="Wrappers"
         lede="Added to every Pattern PXLBLZ saves on this Controller."
       >
-        {timingRows.map(({ type, source }) => (
-          <TimingWrapperRow
-            key={`${profile.id}:${type}`}
-            profile={profile}
-            type={type}
-            source={source}
-            skipped={skippedByWrapper[type]}
-            onToggle={(next) => void setWrapperEnabled(profile.id, type, next)}
-            onBind={(inputId) => bind(type, inputId)}
+        {CONTROLLER_WRAPPER_TYPES.map((type) => (
+          <WrapperChoiceRow
+            key={type}
+            name={TIMING_WRAPPER_NAMES[type]}
+            options={[wrapperOff, wrapperSlider, ...inputOptions]}
+            selected={wrapperChoiceFor(profile, type)}
+            onSelect={(choice) => selectWrapper(type, choice)}
           />
         ))}
+        <WrapperChoiceRow
+          name="Brightness"
+          options={inputOptions.length ? [wrapperOff, null, ...inputOptions] : [wrapperOff]}
+          selected={wrapperChoiceFor(profile, 'hardware-brightness')}
+          onSelect={(choice) => selectWrapper('hardware-brightness', choice)}
+          supplement={inputOptions.length === 0 && (
+            <button
+              type="button"
+              className="h-7 rounded-md border border-dashed border-zinc-700 px-2.5 font-mono text-xs text-zinc-400 hover:border-zinc-500 hover:text-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-live"
+              onKeyDown={keepNativeButtonSpace}
+              onClick={() => {
+                addInputButton.current?.focus()
+                addInputButton.current?.click()
+              }}
+            >
+              Add an input
+            </button>
+          )}
+        />
         {/* Keyed by profile so a pending slider commit (draft + flush-on-unmount)
             can never cross into another profile after rapid navigation. */}
         <PowerSection
@@ -1872,13 +1674,6 @@ export function ControllerProfilePage({ profileId }: { profileId: string }) {
           profile={profile}
           onEdit={(edit) => void editPower(profile.id, edit)}
         />
-        {brightness && (
-          <WrapperRow
-            name="Brightness"
-            source={<span>{controllerInputPinLabel(brightness.pin)}</span>}
-            action={<SmallButton label="Unbind" ariaLabel="Unbind Brightness" onClick={() => bind('hardware-brightness', null)} />}
-          />
-        )}
       </Section>
       <Section
         title="Inputs"
@@ -1886,6 +1681,7 @@ export function ControllerProfilePage({ profileId }: { profileId: string }) {
         action={
           <SmallButton
             label="Add input"
+            buttonRef={addInputButton}
             title="Add hardware input"
             icon={<Plus {...controlIcon} aria-hidden />}
             disabled={freePin === undefined}
@@ -1918,12 +1714,11 @@ export function ControllerProfilePage({ profileId }: { profileId: string }) {
                     profile={profile}
                     input={input}
                     presentation={presentation}
-                    timingUse={timingUseByInput.get(input.id)}
+                    drivesTimingWrapper={timingInputIds.has(input.id)}
                     patternOptions={bindingPatternOptions}
                     online={Boolean(liveIp)}
                     onUpdateInput={(changes) => void updateInput(profile.id, input.id, changes)}
                     onRemoveInput={() => void removeInput(profile.id, input.id)}
-                    onBindWrapper={bind}
                     onAddPatternUse={(patternId) => void addPatternBinding(profile.id, patternId, input.id)}
                     onUpdateBinding={(bindingId, changes) => void updatePatternBinding(profile.id, bindingId, changes)}
                     onRemoveBinding={(bindingId) => void removePatternBinding(profile.id, bindingId)}

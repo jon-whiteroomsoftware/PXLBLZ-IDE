@@ -42,8 +42,8 @@ recipe, both signatures and the saved outcome read it.
   Brightness, Slow-mo or Dreamy. A disabled Wrapper names no input.
   Validation refuses a record that breaks either rule, or that names a
   missing input. The server refuses the whole write, and the store rolls
-  back to the durable profile. `bindGlobalInputUse` and the store's
-  `bindWrapperInput` keep the rule in one update. The input leaves its other
+  back to the durable profile. The Wrapper row writes the choice through
+  `setWrapperChoice`, using `bindGlobalInputUse` for a takeover. The input leaves its other
   use and the target Wrapper releases its previous input. A bound Wrapper
   turns on. Brightness turns off when its input moves. Turning a Wrapper
   off releases its input. Deleting an input turns off its Brightness or

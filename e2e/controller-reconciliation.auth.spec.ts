@@ -105,6 +105,11 @@ async function seed(page: Page, seedProfile = profile, fixturePrograms = program
   await expect(page.getByTestId('controller-saved-programs-pane')).toBeVisible()
 }
 
+function wrapperRadio(scope: Page | Locator, row: string, choice: string) {
+  return scope.getByRole('radiogroup', { name: row, exact: true })
+    .getByRole('radio', { name: choice, exact: true })
+}
+
 async function connectFixture(page: Page) {
   await page.getByRole('button', { name: 'Connect a Controller', exact: true }).click()
   await page.getByRole('textbox', { name: 'Controller IP address' }).fill(ip)
@@ -145,7 +150,7 @@ test('nine-Pattern refresh progress survives every save and receipt reread (#129
   })
 
   await relay(page, 'holdSaves')
-  await page.getByRole('switch', { name: 'Power limit', exact: true }).check()
+  await wrapperRadio(page, 'Power limit', 'On').check()
   await expect.poll(() => relay(page, 'waitingSaveIds')).toEqual([progressPrograms[0].id])
   const sampler = await pane.evaluateHandle((element) => {
     const frames: Array<{ text: string; barVisible: boolean }> = []
@@ -208,16 +213,15 @@ test('retry probe shows stale inventory instead of the completed nine-Pattern pl
   await connectFixture(page)
   const pane = page.getByTestId('controller-saved-programs-pane')
   const ready = pane.getByText('9 of 9 up to date', { exact: true })
-  const cap = page.getByRole('switch', { name: 'Power limit', exact: true })
   await expect(ready).toBeVisible()
   await relay(page, 'holdSaves')
-  await cap.check()
+  await wrapperRadio(page, 'Power limit', 'On').check()
   await expect.poll(() => relay(page, 'waitingSaveIds')).toEqual([progressPrograms[0].id])
   await relay(page, 'releaseSaves')
   await expect(ready).toBeVisible()
 
   await relay(page, 'dropProgramLists')
-  await cap.uncheck()
+  await wrapperRadio(page, 'Power limit', 'Off').check()
   await expect(pane.getByText('Controller not responding', { exact: true })).toBeVisible()
   await expect(pane.getByText(/Retrying in \d+ s/)).toBeVisible()
 
@@ -242,7 +246,6 @@ for (const width of [1440, 641]) {
     const barButtons = bar.getByRole('button')
     const pane = page.getByTestId('controller-saved-programs-pane')
     const current = pane.getByText('2 of 2 up to date', { exact: true })
-    const powerLimit = page.getByRole('switch', { name: 'Power limit', exact: true })
     const directory = process.env.PXLBLZ_1287_UI_PROOF_DIR
 
     await expect(current).toBeVisible()
@@ -250,7 +253,7 @@ for (const width of [1440, 641]) {
     await expect(barButtons).toHaveCount(2)
 
     await relay(page, 'holdSaves')
-    await powerLimit.check()
+    await wrapperRadio(page, 'Power limit', 'On').check()
     await expect.poll(() => relay(page, 'waitingSaveIds')).toEqual([first])
     await expect(pane.getByText('Updating 0 of 2', { exact: true })).toBeVisible()
     await expect(dot).toHaveClass(/\bbg-ok\b/)
@@ -260,7 +263,7 @@ for (const width of [1440, 641]) {
     await relay(page, 'releaseSaves')
     await expect(current).toBeVisible()
     await relay(page, 'rejectCompiles')
-    await powerLimit.uncheck()
+    await wrapperRadio(page, 'Power limit', 'Off').check()
     await expect(pane.getByRole('button', { name: 'Retry failed updates' })).toBeVisible()
     await expect(dot).toHaveClass(/\bbg-ok\b/)
     await expect(barButtons).toHaveCount(3)
@@ -282,6 +285,174 @@ async function profileTestSource(page: Page, id: string) {
   const saved = bytes && decodePbp(Buffer.from(bytes, 'base64'))
   if (!saved) throw new Error(`Could not open saved PBP ${id}`)
   return stripPxlblzBanner(saved.sourceCode)
+}
+
+for (const width of [1440, 420]) {
+  test(`Wrapper choices keep one owner and one rewrite at ${width}px (#1300)`, async ({ page }) => {
+    test.setTimeout(60_000)
+    const errors: string[] = []
+    page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.setViewportSize({ width, height: 1000 })
+    await seed(page)
+
+    const surface = page.getByTestId('controller-profile-page')
+    const section = surface.locator('section').filter({ has: page.getByRole('heading', { name: 'Wrappers', exact: true }) })
+    const radio = (row: string, choice: string) => wrapperRadio(section, row, choice)
+    const checked = (row: string) => section.getByRole('radiogroup', { name: row, exact: true })
+      .getByRole('radio', { checked: true })
+    const request = page.context().request
+    const endpoint = `/api/controllers/${profile.id}`
+    const stored = async () => {
+      const response = await request.get('/api/controllers')
+      expect(response.ok()).toBe(true)
+      const { controllers } = await response.json() as { controllers: ControllerProfile[] }
+      return controllers.find(({ id }) => id === profile.id)!
+    }
+    const capture = async (state: string) => {
+      const directory = process.env.PXLBLZ_1300_UI_PROOF_DIR
+      if (directory) {
+        await section.scrollIntoViewIfNeeded()
+        await page.screenshot({ path: `${directory}/1300-${width}-${state}.png`, animations: 'disabled' })
+      }
+    }
+    await expect(section.getByRole('radiogroup')).toHaveCount(4)
+    for (const row of ['Slow-mo', 'Dreamy', 'Brightness', 'Power limit']) {
+      await expect(checked(row)).toHaveAccessibleName('Off')
+    }
+    await expect(radio('Slow-mo', 'Slider')).toBeVisible()
+    await expect(radio('Dreamy', 'Slider')).toBeVisible()
+    await expect(radio('Brightness', 'Slider')).toHaveCount(0)
+    await capture('new')
+
+    const add = surface.getByRole('button', { name: 'Add input', exact: true })
+    await radio('Brightness', 'Off').focus()
+    await page.keyboard.press('Tab')
+    const addCue = section.getByRole('button', { name: 'Add an input', exact: true })
+    await expect(addCue).toBeFocused()
+    await page.keyboard.press('Space')
+    await expect(add).toBeFocused()
+    await expect.poll(async () => (await stored()).inputs.map(({ pin }) => pin)).toEqual([33])
+
+    const dial = (id: string, pin: number) => ({ id, pin, signal: 'analog' as const, smoothing: 0.2, fallback: 0, invert: false })
+    const inputs = [dial('back', 36), dial('front', 34)]
+    const before = [
+      ...profile.globalTransforms,
+      { id: 'tempo', type: 'slow-mo', enabled: true, inputId: 'front' },
+      { id: 'trail', type: 'dreamy', enabled: true },
+    ] satisfies ControllerProfile['globalTransforms']
+    expect((await request.patch(endpoint, { data: { inputs, globalTransforms: before } })).ok()).toBe(true)
+    await page.reload()
+
+    // Brightness is absent in the legacy record, but choosing a pin creates it.
+    await expect(checked('Brightness')).toHaveAccessibleName('Off')
+    await radio('Brightness', 'IO36').check()
+    const brightness = {
+      id: 'hardware-brightness', type: 'hardware-brightness', enabled: true,
+      inputId: 'back', mixinId: 'builtin:hardware-brightness', mode: 'multiply-output',
+    } as const
+    await expect.poll(async () => (await stored()).globalTransforms).toEqual([...before, brightness])
+    await page.reload()
+    const runs = await observeRunStarts(page)
+    const activeRuns = () => page.evaluate(() => (
+      window as unknown as { __reconciliationActiveRuns: number }
+    ).__reconciliationActiveRuns)
+    await connectFixture(page)
+    const pane = page.getByTestId('controller-saved-programs-pane')
+    const ready = pane.getByText('2 of 2 up to date', { exact: true })
+    await expect.poll(runs).toBeGreaterThan(0)
+    await expect.poll(activeRuns).toBe(0)
+    await expect(ready).toBeVisible()
+    await expect(checked('Slow-mo')).toHaveAccessibleName('IO34')
+    await expect(checked('Dreamy')).toHaveAccessibleName('Slider')
+    await expect(checked('Brightness')).toHaveAccessibleName('IO36')
+    const slowLabel = (await section.getByText('Slow-mo', { exact: true }).boundingBox())!
+    const slowOff = (await radio('Slow-mo', 'Off').boundingBox())!
+    if (width === 420) {
+      expect(Math.abs(slowLabel.x - slowOff.x)).toBeLessThanOrEqual(1)
+      expect(slowOff.y).toBeGreaterThanOrEqual(slowLabel.y + slowLabel.height)
+    } else {
+      expect(slowOff.x).toBeGreaterThan(slowLabel.x)
+    }
+    for (const option of ['IO34', 'IO36']) {
+      const lefts = await Promise.all(['Slow-mo', 'Dreamy', 'Brightness'].map(async (row) =>
+        (await radio(row, option).boundingBox())!.x))
+      expect(Math.max(...lefts) - Math.min(...lefts)).toBeLessThanOrEqual(1)
+    }
+    await capture('two-inputs')
+
+    const initialRuns = await runs()
+    const wrapperPatches: Array<{ accepted: boolean; transforms: ControllerProfile['globalTransforms'] }> = []
+    page.on('response', (response) => {
+      if (response.request().method() !== 'PATCH' || !new URL(response.url()).pathname.endsWith(endpoint)) return
+      const { globalTransforms } = response.request().postDataJSON() as Partial<ControllerProfile>
+      if (globalTransforms) wrapperPatches.push({ accepted: response.ok(), transforms: globalTransforms })
+    })
+    await relay(page, 'holdSaves')
+    try {
+      await radio('Dreamy', 'Slider').press('ArrowRight')
+      await expect(radio('Dreamy', 'IO34')).toBeFocused()
+      await expect(checked('Dreamy')).toHaveAccessibleName('IO34')
+      await expect(checked('Slow-mo')).toHaveAccessibleName('Slider')
+      const takeover = [
+        ...profile.globalTransforms,
+        { id: 'tempo', type: 'slow-mo', enabled: true },
+        { id: 'trail', type: 'dreamy', enabled: true, inputId: 'front' },
+        brightness,
+      ]
+      await expect.poll(async () => (await stored()).globalTransforms).toEqual(takeover)
+      await expect.poll(() => relay(page, 'waitingSaveIds')).toHaveLength(1)
+      await radio('Dreamy', 'IO34').click()
+      expect(wrapperPatches).toEqual([{ accepted: true, transforms: takeover }])
+      expect(await runs()).toBe(initialRuns + 1)
+      await capture('takeover-keyboard')
+    } finally {
+      await relay(page, 'releaseSaves')
+    }
+    await expect.poll(activeRuns).toBe(0)
+    await expect(ready).toBeVisible()
+    expect(await runs()).toBe(initialRuns + 1)
+    for (const id of [first, second]) {
+      const source = await profileTestSource(page, id)
+      expect(source).toContain('export function sliderSlowMo')
+      expect(source).toContain('analogRead(34)')
+      expect(source).not.toContain('export function sliderDreamy')
+    }
+
+    await radio('Dreamy', 'Off').check()
+    await expect.poll(runs).toBe(initialRuns + 2)
+    await expect.poll(activeRuns).toBe(0)
+    await expect(ready).toBeVisible()
+    for (const id of [first, second]) {
+      const source = await profileTestSource(page, id)
+      expect(source).not.toContain('analogRead(34)')
+      expect(source).not.toContain('export function sliderDreamy')
+    }
+    await radio('Dreamy', 'Slider').check()
+    await expect.poll(runs).toBe(initialRuns + 3)
+    await expect.poll(activeRuns).toBe(0)
+    await expect(ready).toBeVisible()
+    for (const id of [first, second]) {
+      const source = await profileTestSource(page, id)
+      expect(source).toContain('export function sliderDreamy')
+      expect(source).not.toContain('analogRead(34)')
+    }
+
+    if (width === 420) {
+      for (const pin of [33, 35, 39]) {
+        await add.click()
+        await expect(radio('Slow-mo', `IO${pin}`)).toBeVisible()
+      }
+      await expect(add).toBeDisabled()
+      await expect.poll(() => page.evaluate(() =>
+        document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
+      await expect.poll(() => surface.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+      await expect.poll(() => section.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+      await capture('five-inputs')
+    }
+    await expect(surface.getByRole('button', { name: /Bind input|Unbind|for a Wrapper|skipped for/i })).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
 }
 
 for (const width of [1440, 641]) {
@@ -319,12 +490,9 @@ for (const width of [1440, 641]) {
     const profilePage = page.getByTestId('controller-profile-page')
     const pane = page.getByTestId('controller-saved-programs-pane')
     const wrappers = profilePage.locator('section').filter({ has: page.getByRole('heading', { name: 'Wrappers', exact: true }) })
-    const slow = wrappers.getByRole('switch', { name: 'Slow-mo' })
-    const dreamy = wrappers.getByRole('switch', { name: 'Dreamy' })
-    const power = wrappers.getByRole('switch', { name: 'Power limit' })
+    const pick = (name: string, choice: string) => wrapperRadio(wrappers, name, choice)
     const note = pane.getByText(/^Shows keep their own timing:/)
     const upToDate = pane.getByText(desktop ? '4 of 4 up to date' : '3 of 3 up to date', { exact: true })
-    const unbind = wrappers.getByRole('button', { name: 'Unbind Brightness', exact: true })
     const row = (id: string) => pane.locator(`#${savedRowDomId(id)}`)
     const tag = (id: string, label: string) => row(id).getByText(label, { exact: true })
     const appliedPill = (label: string) => pane.getByRole('region', { name: /^Patterns \(/ })
@@ -336,23 +504,23 @@ for (const width of [1440, 641]) {
     }
     await expect(upToDate).toBeVisible()
     await expect.poll(runStarts).toBe(1)
-    await expect(slow).not.toBeChecked()
-    await expect(dreamy).not.toBeChecked()
-    await expect(power).not.toBeChecked()
+    for (const name of ['Slow-mo', 'Dreamy', 'Brightness', 'Power limit']) {
+      await expect(pick(name, 'Off')).toBeChecked()
+    }
     await expect(note).toHaveCount(0)
-    await expect(unbind).toHaveCount(0)
+    await expect(pick('Brightness', 'Off')).toBeChecked()
     await capture('rest')
     const baseline = await relay(page, 'savedBytes')
 
     await relay(page, 'holdSaves')
-    await slow.check()
+    await pick('Slow-mo', 'Slider').check()
     await expect(note).toHaveText('Shows keep their own timing: no Slow-mo.')
     await expect.poll(() => relay(page, 'waitingSaveIds')).toEqual([fit.id])
     await expect(pane.getByText(/Updating \d+ of [34]/)).toBeVisible()
     expect(await relay(page, 'savedBytes')).toEqual(baseline)
     await expect(appliedPill('slow-mo')).toHaveCount(0)
     await capture('updating')
-    await dreamy.check()
+    await pick('Dreamy', 'Slider').check()
     await expect(note).toHaveText('Shows keep their own timing: no Slow-mo or Dreamy.')
     await expect(pane.getByText(/Updating .* · restarted/)).toBeVisible()
     expect(await relay(page, 'waitingSaveIds')).toEqual([fit.id])
@@ -382,12 +550,12 @@ for (const width of [1440, 641]) {
     expect((await relay(page, 'savedBytes'))[programs[3].id]).toBe(baseline[programs[3].id])
 
     await relay(page, 'holdSaves')
-    await dreamy.uncheck()
+    await pick('Dreamy', 'Off').check()
     await expect(note).toHaveText('Shows keep their own timing: no Slow-mo.')
     await expect(appliedPill('dreamy').locator('..')).toHaveText('dreamy, being removed')
     await relay(page, 'releaseSaves')
     await expect(appliedPill('dreamy')).toHaveCount(0)
-    const count = wrappers.getByRole('button', { name: `${memoryIds.length} skipped for Slow-mo` })
+    await expect(wrappers.getByRole('button', { name: /skipped for Slow-mo/ })).toHaveCount(0)
     const firstSkipped = skippedTag(desktop ? secondSkip.id : memory.id)
     const skippedBinding = desktop ? secondSkip.binding : memory.binding
     const tooltip = firstSkipped.getByRole('tooltip', { includeHidden: true })
@@ -405,14 +573,9 @@ for (const width of [1440, 641]) {
     expect(tipBounds.x + tipBounds.width).toBeLessThanOrEqual(paneBounds.x + paneBounds.width)
     await capture('skip-hover')
     await page.mouse.move(0, 0)
-    await count.click()
+    await firstSkipped.focus()
     await expect(firstSkipped).toBeFocused()
     await expect(tooltip).toBeVisible()
-    const isFlashing = (target: Locator) => target.evaluate((node) => node.getAnimations().some(
-      (animation) => animation.playState === 'running',
-    ))
-    for (const id of memoryIds) expect(await isFlashing(row(id))).toBe(true)
-    expect(await isFlashing(row(unaffected.id))).toBe(false)
     await capture('skip-focus')
     if (!desktop && proofDir) {
       // The desktop flow has two memory skips. Keep the single-skip proof at both widths.
@@ -422,21 +585,20 @@ for (const width of [1440, 641]) {
       await expect(tooltip).toHaveText(reason)
       await capture('single-skip-hover', 1440)
       await page.mouse.move(0, 0)
-      await count.click()
+      await firstSkipped.focus()
       await expect(firstSkipped).toBeFocused()
       await expect(tooltip).toHaveText(reason)
       await capture('single-skip-focus', 1440)
       await page.setViewportSize({ width, height: 1000 })
     }
-    await count.focus()
-    await count.press('Enter')
+    await firstSkipped.focus()
     await expect(firstSkipped).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(tooltip).toBeHidden()
     await expect(firstSkipped).toBeFocused()
 
     if (desktop) {
-      await slow.focus()
+      await pick('Slow-mo', 'Slider').focus()
       const visited: string[] = []
       for (let index = 0; index < 45 && !visited.includes('saved'); index += 1) {
         const section = await page.evaluate(() => {
@@ -457,32 +619,23 @@ for (const width of [1440, 641]) {
     await row(fit.id).getByRole('button', { name: 'Run Aurora on the Controller' }).click({ trial: true })
     await row(fit.id).getByRole('button', { name: 'Delete Aurora from the Controller' }).click({ trial: true })
 
-    await slow.uncheck()
+    await pick('Slow-mo', 'Off').check()
     await expect(note).toHaveCount(0)
-    await expect(count).toHaveCount(0)
     await expect(upToDate).toBeVisible()
     await expect(appliedPill('slow-mo')).toHaveCount(0)
 
     const unboundSource = await profileTestSource(page, fit.id)
-    const trigger = profilePage.getByRole('button', { name: 'Use IO36 for a Wrapper' })
-    await trigger.click()
-    const picker = profilePage.getByRole('group', { name: 'Wrapper for IO36' })
-    await expect(picker.getByRole('button')).toHaveText(['Brightness', 'Slow-mo', 'Dreamy', 'Cancel'])
-    await picker.getByRole('button', { name: 'Cancel' }).click()
-    await expect(trigger).toBeFocused()
-    await expect(unbind).toHaveCount(0)
-    await trigger.click()
-    await picker.getByRole('button', { name: 'Brightness' }).click()
-    await expect(unbind).toBeVisible()
-    await expect(wrappers.getByRole('switch')).toHaveCount(3)
+    await expect(pick('Brightness', 'Off')).toBeChecked()
+    await pick('Brightness', 'IO36').check()
+    await expect(pick('Brightness', 'IO36')).toBeChecked()
     await expect(appliedPill('bright')).toBeVisible()
     expect(await profileTestSource(page, unaffected.id)).toContain('__px_hardwareBrightnessRgb')
     expect(await profileTestSource(page, fit.id)).toBe(unboundSource)
     await expect(tag(fit.id, 'IO36 → sliderWash')).toBeVisible()
     await wrappers.scrollIntoViewIfNeeded()
     await capture('brightness')
-    await unbind.click()
-    await expect(unbind).toHaveCount(0)
+    await pick('Brightness', 'Off').check()
+    await expect(pick('Brightness', 'Off')).toBeChecked()
     await expect(upToDate).toBeVisible()
     await expect(appliedPill('bright')).toHaveCount(0)
     expect(await profileTestSource(page, unaffected.id)).not.toContain('__px_hardwareBrightnessRgb')
@@ -492,7 +645,7 @@ for (const width of [1440, 641]) {
     await relay(page, 'disconnect')
     await expect(pane.getByText(/Nothing to show while offline/)).toBeVisible()
     const beforeOffline = await relay(page, 'savedBytes')
-    await dreamy.check()
+    await pick('Dreamy', 'Slider').check()
     await expect(pane.getByText(new RegExp(`waiting for ${profile.name}`))).toBeVisible()
     expect(await relay(page, 'savedBytes')).toEqual(beforeOffline)
     expect(await relay(page, 'waitingSaveIds')).toEqual([])
@@ -501,10 +654,10 @@ for (const width of [1440, 641]) {
     await expect(appliedPill('dreamy')).toBeVisible()
     await expect(upToDate).toBeVisible()
     expect(await profileTestSource(page, fit.id)).toContain('export function sliderDreamy')
-    await dreamy.uncheck()
+    await pick('Dreamy', 'Off').check()
     await expect(note).toHaveCount(0)
     await expect(appliedPill('dreamy')).toHaveCount(0)
-    await power.check()
+    await pick('Power limit', 'On').check()
     await expect(wrappers.getByRole('slider', { name: 'Power cap duty percent' })).toBeVisible()
     await expect(wrappers.getByText('25% fixed cap')).toBeVisible()
     await expect(appliedPill('power')).toBeVisible()
@@ -512,8 +665,7 @@ for (const width of [1440, 641]) {
     await capture('power')
 
     await page.reload()
-    await expect(unbind).toHaveCount(0)
-    await expect(trigger).toBeVisible()
+    await expect(pick('Brightness', 'Off')).toBeChecked()
     const stored = await page.context().request.get('/api/controllers')
     expect(stored.ok()).toBe(true)
     const { controllers } = await stored.json() as { controllers: ControllerProfile[] }
@@ -739,10 +891,7 @@ for (const width of [1440, 641]) {
       if (proofDir) await page.screenshot({ path: `${proofDir}/1278b-${width}-${state}.png` })
     }
     const wrappers = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Wrappers', exact: true }) })
-    const bindSlow = wrappers.getByRole('button', { name: 'Bind input to Slow-mo' })
-    const unbindSlow = wrappers.getByRole('button', { name: 'Unbind Slow-mo', exact: true })
-    const picker = wrappers.getByRole('group', { name: 'Input for Slow-mo' })
-    const tempoChoice = () => picker.getByRole('button', { name: 'IO33', exact: true })
+    const slow = (choice: string) => wrapperRadio(wrappers, 'Slow-mo', choice)
 
     await connectFixture(page)
     await waitForRun(0)
@@ -768,13 +917,10 @@ for (const width of [1440, 641]) {
 
     const baselineSaves = await saves()
     const beforeBind = await runStarts()
-    await bindSlow.press('Space')
-    await expect(picker.getByRole('button')).toHaveText(['IO33', 'IO36', 'Cancel'])
-    await wrappers.scrollIntoViewIfNeeded()
-    await capture('wrapper-picker')
-    await tempoChoice().click()
-    await expect(wrappers.getByText('every Pattern except Embers')).toBeVisible()
-    await expect(unbindSlow).toBeFocused()
+    await expect(slow('Slider')).toBeChecked()
+    await slow('Slider').press('ArrowRight')
+    await expect(slow('IO33')).toBeChecked()
+    await expect(slow('IO33')).toBeFocused()
     await waitForRun(beforeBind)
     await wrappers.scrollIntoViewIfNeeded()
     await capture('bound-wrapper')
@@ -829,7 +975,7 @@ for (const width of [1440, 641]) {
 
     const afterSampleSaves = await saves()
     const beforeUnbind = await runStarts()
-    await unbindSlow.click()
+    await slow('Slider').check()
     await waitForRun(beforeUnbind)
     expect((await saves()).slice(afterSampleSaves.length).sort()).toEqual([...appliedIds].sort())
     const restoredPrograms = await readPrograms()
@@ -845,11 +991,10 @@ for (const width of [1440, 641]) {
 
     const beforeOverlap = await runStarts()
     await relay(page, 'holdSaves')
-    await wrappers.getByRole('switch', { name: 'Dreamy' }).check()
+    await wrapperRadio(wrappers, 'Dreamy', 'Slider').check()
     await expect.poll(() => relay(page, 'waitingSaveIds')).toHaveLength(1)
     const held = await relay(page, 'waitingSaveIds')
-    await bindSlow.click()
-    await tempoChoice().click()
+    await slow('IO33').check()
     await expect(pane.getByText(/Updating .* · restarted/)).toBeVisible()
     expect(await runStarts()).toBe(beforeOverlap + 1)
     expect(await relay(page, 'waitingSaveIds')).toEqual(held)
@@ -866,13 +1011,8 @@ for (const width of [1440, 641]) {
     const fresh = { ...seedProfile, id: 'rewrites-1278-fresh', deviceId: 'pixelblaze_pb32_665544332212', lastSeenIp: '192.168.8.225' }
     expect((await request.post('/api/controllers', { data: fresh })).ok()).toBe(true)
     await page.goto(`studio/controllers/${fresh.id}`)
-    const inputOffer = page.getByRole('button', { name: 'Use IO33 for a Wrapper' })
-    await inputOffer.click()
-    const inputPicker = page.getByRole('group', { name: 'Wrapper for IO33' })
-    await expect(inputPicker.getByRole('button')).toHaveText(['Brightness', 'Slow-mo', 'Dreamy', 'Cancel'])
-    await inputPicker.scrollIntoViewIfNeeded()
-    await capture('input-offer')
-    await inputPicker.getByRole('button', { name: 'Slow-mo', exact: true }).click()
+    await slow('IO33').check()
+    await expect(slow('IO33')).toBeChecked()
     await expect.poll(async () => {
       const { globalTransforms, patternBindings, inputs } = await storedProfile(fresh.id)
       return { globalTransforms, patternBindings, inputs }
@@ -1033,7 +1173,7 @@ for (const width of [1440, 420]) {
     })
     await page.reload()
     await expect(profilePage.getByRole('heading', { name: 'IO36', exact: true })).toBeVisible()
-    await expect(profilePage.getByRole('button', { name: /Unbind Brightness/ })).toHaveCount(0)
+    await expect(wrapperRadio(profilePage, 'Brightness', 'Off')).toBeChecked()
     await expect(page.getByTestId('controller-profile-save-failure')).toHaveCount(0)
     await capture(page, 'brightness-off')
   })
@@ -1178,10 +1318,9 @@ for (const [viewport, width] of [['desktop', 1440], ['narrow', 768]] as const) {
     await expect.poll(runStarts).toBe(1)
     await capture('rest', '2 of 2 up to date')
     expect(await relay(page, 'savedBytes')).toEqual(savedProgramData)
-    const cap = page.getByRole('switch', { name: 'Power limit', exact: true })
     const duty = page.getByRole('slider', { name: 'Power cap duty percent' })
     await relay(page, 'holdSaves')
-    await cap.check()
+    await wrapperRadio(page, 'Power limit', 'On').check()
     await expect.poll(() => relay(page, 'waitingSaveIds')).toEqual([first])
     await capture('running', 'Updating 0 of 2')
     await duty.press('ArrowRight')
@@ -1192,12 +1331,12 @@ for (const [viewport, width] of [['desktop', 1440], ['narrow', 768]] as const) {
     await expectSavedDelivery(page, 0.26)
 
     await relay(page, 'holdSaves')
-    await cap.uncheck()
+    await wrapperRadio(page, 'Power limit', 'Off').check()
     await expect.poll(() => relay(page, 'waitingSaveIds')).toEqual([first])
     await pane.getByRole('button', { name: 'Pause', exact: true }).press('Enter')
     await relay(page, 'acknowledgeSave')
     await capture('paused', 'Paused at 1 of 2')
-    await cap.check()
+    await wrapperRadio(page, 'Power limit', 'On').check()
     const savedDuty = page.waitForResponse((response) => {
       if (response.request().method() !== 'PATCH' || !response.url().endsWith(`/api/controllers/${profile.id}`)) return false
       const changes = response.request().postDataJSON() as Partial<ControllerProfile>
@@ -1224,7 +1363,7 @@ for (const [viewport, width] of [['desktop', 1440], ['narrow', 768]] as const) {
     await expectSavedDelivery(page, 0.27)
 
     await relay(page, 'dropProgramLists')
-    await cap.uncheck()
+    await wrapperRadio(page, 'Power limit', 'Off').check()
     await capture('not-responding', 'Controller not responding')
     await expect(pill.getByTestId('controller-pill-dot')).toHaveClass(/\bbg-ok\b/)
     await expect(page.getByTestId('controller-bar').getByRole('button', { name: 'Managed Pattern refresh needs attention' }))

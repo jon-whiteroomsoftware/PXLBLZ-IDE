@@ -323,22 +323,21 @@ device id and editable even offline. It shows the MAC address alongside IP
 and firmware, so identically named Controllers can be told apart. It is where
 hardware knowledge lives:
 
-- **Wrappers.** Switch Slow-mo, Dreamy, or Power limit on the Controller
-  profile. A timing Wrapper adds a native Pixelblaze slider to each saved
-  Pattern it fits. Select **Bind input** to let an analog input drive it.
-  The row shows the input and which Patterns use it. The Controller panel
-  shows the input's pin in place of the slider for the running Pattern.
-  **Unbind** brings back each Pattern's slider. Select the skipped count
-  next to a Wrapper to reach the affected Patterns. Set Power limit from
-  a fixed value or derive it from your supply budget and full-white load.
-  Studio Patterns and exports keep their authored source.
+- **Wrappers.** The Controller profile always shows Slow-mo, Dreamy,
+  Brightness and Power limit. Choose **Off**, **Slider** or an input pin
+  for Slow-mo and Dreamy. **Slider** adds a native Pixelblaze slider to each
+  saved Pattern it fits. Choosing a pin puts it in place of the slider
+  in the Controller panel. Brightness offers **Off** or a pin. When there
+  are no inputs, **Add an input** activates **Add input** in Inputs.
+  Power limit offers **Off** or **On** and keeps its fixed cap and
+  supply-budget settings. Studio Patterns and exports keep their authored source.
 - **Inputs.** Each potentiometer has one card labeled by its analog pin.
   **Add input** picks the lowest free pin and is unavailable when all are
   taken. **Adjust** offers the current pin and any free analog pins.
-  Open **Use for a Wrapper** and select
-  **Brightness**, **Slow-mo**, or **Dreamy**. Each input drives one Wrapper
-  at a time. Picking an assigned input from a Wrapper row moves it to that
-  Wrapper. A Pattern binding on the same input takes precedence for that
+  Pick a pin in its Wrapper row to assign it. Picking an occupied pin moves
+  it to the new Wrapper. Its previous Wrapper falls back to **Slider** for
+  Slow-mo or Dreamy, or **Off** for Brightness. A Pattern binding on the
+  same input takes precedence for that
   Pattern and keeps its timing slider. Removing an input also turns off any
   Brightness it drove. Slow-mo and Dreamy return to their sliders.
 - **Saved by PXLBLZ.** The profile counts saved Patterns and Shows in one

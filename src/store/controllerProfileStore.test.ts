@@ -2224,6 +2224,32 @@ describe('bindWrapperInput (#1278 S1)', () => {
 
   const brightnessOff = { type: 'hardware-brightness', enabled: false, inputId: '' }
 
+  it('persists a radio takeover once and never writes for the checked choice (#1300)', async () => {
+    const seed = seededProfile()
+    seed.globalTransforms = seed.globalTransforms.filter(({ type }) => type !== 'hardware-brightness')
+    seed.globalTransforms.push({ id: 'tempo', type: 'slow-mo', enabled: true, inputId: 'a' })
+    const { store, save, durable, id } = await start(seed)
+    await store().setWrapperChoice(id, 'hardware-brightness', 'off')
+    await store().setWrapperChoice(id, 'slow-mo', 'input:a')
+    expect(save).not.toHaveBeenCalled()
+
+    await store().setWrapperChoice(id, 'hardware-brightness', 'input:a')
+    const expected = [
+      seed.globalTransforms[0],
+      { id: 'tempo', type: 'slow-mo', enabled: true },
+      {
+        id: 'hardware-brightness', type: 'hardware-brightness', enabled: true, inputId: 'a',
+        mixinId: 'builtin:hardware-brightness', mode: 'multiply-output',
+      },
+    ]
+    expect(save.mock.calls).toEqual([[id, { globalTransforms: expected, updatedAt: expect.any(Number) }]])
+    expect(await durable()).toEqual({ ...seed, globalTransforms: expected, updatedAt: expect.any(Number) })
+    await store().loadProfiles()
+    expect(store().profiles[0]).toEqual(await durable())
+    await store().setWrapperChoice(id, 'hardware-brightness', 'input:a')
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
   it('1: binding turns the Wrapper on, and unbinding keeps it on with the slider', async () => {
     const { store, wrappers, id, durable } = await start()
     await store().bindWrapperInput(id, 'slow-mo', 'a')
