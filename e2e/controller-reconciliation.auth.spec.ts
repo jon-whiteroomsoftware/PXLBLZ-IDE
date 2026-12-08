@@ -381,9 +381,12 @@ for (const width of [1440, 641]) {
     await expect(tag(show.id, 'dreamy')).toHaveCount(0)
     expect((await relay(page, 'savedBytes'))[programs[3].id]).toBe(baseline[programs[3].id])
 
+    await relay(page, 'holdSaves')
     await dreamy.uncheck()
     await expect(note).toHaveText('Shows keep their own timing: no Slow-mo.')
     await expect(appliedPill('dreamy').locator('..')).toHaveText('dreamy, being removed')
+    await relay(page, 'releaseSaves')
+    await expect(appliedPill('dreamy')).toHaveCount(0)
     const count = wrappers.getByRole('button', { name: `${memoryIds.length} skipped for Slow-mo` })
     const firstSkipped = skippedTag(desktop ? secondSkip.id : memory.id)
     const skippedBinding = desktop ? secondSkip.binding : memory.binding
