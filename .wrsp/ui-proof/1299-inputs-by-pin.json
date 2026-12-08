@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "issue": "1299",
+  "route": "/PXLBLZ-IDE/studio/controllers/legacy-inputs-1299",
+  "operation": "Repository Playwright opened the IO34 card at 1440 and 420 pixels, asserted its native pin options excluded occupied IO36, then removed the Brightness driver and reopened the profile with Brightness off and no save-failure notice. Connecting a second fixture on the same route with pre-#1299 saved bytes showed Slow-mo on IO34 in the Controller panel, sent zero Saves, and preserved the saved program bytes.",
+  "captures": [
+    ".wrsp/ui-proof/1299-1440-pin-field.png",
+    ".wrsp/ui-proof/1299-1440-brightness-off.png",
+    ".wrsp/ui-proof/1299-1440-panel.png",
+    ".wrsp/ui-proof/1299-420-pin-field.png",
+    ".wrsp/ui-proof/1299-420-brightness-off.png",
+    ".wrsp/ui-proof/1299-420-panel.png"
+  ],
+  "capturedAtCommit": "44f9e4da20a8afd9ee81db97e3fbf1d88283416f"
+}
