@@ -9,6 +9,7 @@ import {
 import { shapeControllerControls } from './controllerPanelView'
 import type { ControllerWrapperOutcome } from './controllerProfile'
 import type { ControllerPushRecord } from './controllerPushRecord'
+import { PRE_PIN_LABEL_DELIVERY } from './controllerInputAdoptionTestFixture'
 
 const pattern = (outcome?: ControllerWrapperOutcome): ControllerPanelWrapperEvidence =>
   outcome ? { sourceKind: 'pattern', outcome } : { sourceKind: 'pattern' }
@@ -44,9 +45,9 @@ const authorOnly = {
 
 describe('deriveControllerPanelWrappers', () => {
   it.each([
-    [[{ id: 'dial', name: 'Current dial' }], 'Current dial'],
-    [[{ id: 'another-id', name: 'Unrelated dial' }], 'Saved dial'],
-  ])('describes an applied input by ID and falls back to its saved name (#1278 P1)', (inputs, name) => {
+    [[{ id: 'dial', pin: 36 }], 'IO36'],
+    [[{ id: 'another-id', pin: 36 }], '—'],
+  ])('uses the matched pin or leaves it unknown when the old name is the only evidence', (inputs, name) => {
     const { group, ownReported } = deriveControllerPanelWrappers({
       reported: interleaved,
       evidence: pattern(inputDriven),
@@ -70,7 +71,7 @@ describe('deriveControllerPanelWrappers', () => {
       reported: { sliderSlowMo: 0.3 },
       evidence: pattern({ applied: ['slow-mo'], skipped: {} }),
       enabled: ['slow-mo'],
-      inputs: [{ id: 'dial', name: 'Current dial' }],
+      inputs: [{ id: 'dial', pin: 36 }],
     })
     expect(group).toEqual({
       kind: 'rows',
@@ -266,6 +267,18 @@ describe('resolveControllerPanelWrapperEvidence', () => {
 
   it('joins the confirmed outcome by the active program ID', () => {
     expect(resolve('prog-a')).toEqual({ sourceKind: 'pattern', outcome: both })
+  })
+  it('shows the actual pin of a pre-#1299 saved program after its input moves or disappears', () => {
+    const saved = PRE_PIN_LABEL_DELIVERY['slow-mo']
+    const evidence = resolve('prog-a', { pushRecords: {
+      '10.0.0.5': {
+        'pattern-a': record({ wrapperOutcome: inputDriven, wrapperProgramId: 'prog-a', profileSignature: saved.artifactSignature }),
+      },
+    } })
+    for (const inputs of [[], [{ id: 'dial', pin: 36 }]]) {
+      expect(deriveControllerPanelWrappers({ reported: {}, evidence, inputs, enabled: [] }).group)
+        .toMatchObject({ kind: 'rows', rows: [expect.objectContaining({ input: { name: 'IO34' } }), expect.anything()] })
+    }
   })
   it('has no outcome when the receipt names another program ID', () => {
     const evidence = resolve('prog-b')

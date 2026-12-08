@@ -29,10 +29,11 @@ export interface LiveControllerIdentity {
 type ArtifactTransformSignature =
   | { type: 'power-cap'; mixinId: string; maxDuty: number }
   | { type: 'hardware-brightness'; mixinId: string; inputId: string; mode: string }
-type ArtifactInputSignature = Omit<ControllerInput, 'name'>
+// Stored signatures can predate the analog-only input model.
+type ArtifactInputSignature = Omit<ControllerInput, 'signal'> & { signal: 'analog' | 'digital' }
 type ArtifactRendererSignature = { mapDim: MapDimension | null }
 /** An input-driven Wrapper. The input's ID and name never reach the bytes. */
-type ArtifactWrapperInputSignature = { type: ControllerWrapperType } & Omit<ArtifactInputSignature, 'id'>
+type ArtifactWrapperInputSignature = { type: ControllerWrapperType } & Omit<ControllerInput, 'id'>
 
 /** Stable signature of the profile fields that can change generated pattern code.
  * Descriptive/controller-only metadata is deliberately excluded so renaming a
@@ -142,7 +143,12 @@ function serializeArtifactSignature(
  * its original bytes for the reconciliation planner's conservative re-push
  * behavior. Neither path can mistake malformed or future data for current. */
 export type StoredArtifactSignatureRead =
-  | { kind: 'recognized'; normalized: string; appliedWrappers?: readonly ControllerWrapperType[] }
+  | {
+      kind: 'recognized'
+      normalized: string
+      appliedWrappers?: readonly ControllerWrapperType[]
+      wrapperInputs?: readonly ArtifactWrapperInputSignature[]
+    }
   | { kind: 'unrecognized' }
 
 /** Classifies a stored signature before it is allowed to support a freshness
@@ -184,6 +190,7 @@ export function readStoredArtifactSignature(signature: string): StoredArtifactSi
       record.transforms, record.inputs, record.bindings, record.renderer, appliedWrappers, record.wrapperInputs,
     ),
     ...(appliedWrappers?.length ? { appliedWrappers } : {}),
+    ...(record.wrapperInputs?.length ? { wrapperInputs: record.wrapperInputs } : {}),
   }
 }
 
@@ -321,7 +328,9 @@ export function controllerProfileReconciliationSignature(profile: ControllerProf
   })
 }
 
-function samplingSettings({ pin, signal, smoothing, fallback, invert }: Omit<ArtifactInputSignature, 'id'>) {
+function samplingSettings<Signal extends ArtifactInputSignature['signal']>(
+  { pin, signal, smoothing, fallback, invert }: Omit<ArtifactInputSignature, 'id' | 'signal'> & { signal: Signal },
+) {
   return { pin, signal, smoothing, fallback, invert }
 }
 
@@ -343,7 +352,7 @@ function hardwareBrightnessInput(profile: ControllerProfile): ControllerInput | 
   return samplesHardwareBrightness(transform.mode, input?.signal) ? input : undefined
 }
 
-function samplesHardwareBrightness(mode: string, signal: ControllerInput['signal'] | undefined): boolean {
+function samplesHardwareBrightness(mode: string, signal: ArtifactInputSignature['signal'] | undefined): boolean {
   return mode === 'multiply-output' && signal === 'analog'
 }
 
@@ -494,9 +503,7 @@ function patternBindingSamplePass(
       `var ${valueName} = FALLBACK`,
       ``,
       `export function beforeRender(delta) {`,
-      input.signal === 'analog'
-        ? `  var raw = analogRead(PIN)`
-        : `  var raw = digitalRead(PIN)`,
+      `  var raw = analogRead(PIN)`,
       `  if (INVERT) raw = 1 - raw`,
       `  ${valueName} = ${valueName} + (raw - ${valueName}) * SMOOTHING`,
       `}`,

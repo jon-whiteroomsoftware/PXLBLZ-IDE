@@ -73,30 +73,27 @@ export function withControllerFirmwareUpdateReport(
   }
 }
 
-export type ControllerInputSignal = 'analog' | 'digital'
-
 export interface ControllerInput {
   id: string
-  name: string
   pin: number
-  signal: ControllerInputSignal
+  signal: 'analog'
   smoothing: number
   fallback: number
   invert: boolean
 }
 
-/** Records written before #772 carry a `role` annotation that nothing ever
- * consumed. Drop it on read so a later write does not persist it again. The
- * array identity is preserved when there is nothing to strip, so ordinary
- * reads do not churn store state. */
+type StoredControllerInput = ControllerInput & { name?: unknown; role?: unknown }
+
+/** Drop retired display annotations without changing sampling or clean inputs. */
 export function normalizeControllerInputs(
-  inputs: readonly (ControllerInput & { role?: unknown })[],
+  inputs: readonly StoredControllerInput[],
 ): ControllerInput[] {
-  const stray = inputs.some((input) => 'role' in input)
+  const hasAnnotation = (input: StoredControllerInput) => 'name' in input || 'role' in input
+  const stray = inputs.some(hasAnnotation)
   if (!stray) return inputs as ControllerInput[]
   return inputs.map((input) => {
-    if (!('role' in input)) return input
-    const { role: _retiredRole, ...rest } = input as ControllerInput & { role?: unknown }
+    if (!hasAnnotation(input)) return input
+    const { name: _retiredName, role: _retiredRole, ...rest } = input
     return rest
   })
 }
@@ -110,9 +107,8 @@ export interface PowerCapTransform extends PowerCapSettings {
 
 export type ControllerWrapperType = PatternWrapper
 export interface ControllerWrapperOutcome extends Pick<PatternWrapperDecision, 'applied' | 'skipped'> {
-  /** The input that drives each applied Wrapper in these saved bytes. The name
-   * is kept so the saved program can still be described after the input is
-   * deleted. Absent when no applied Wrapper is input-driven. */
+  /** The ID and pin label of the input that drove each applied Wrapper at
+   * save time. Older outcomes may carry a custom name in the same field. */
   inputs?: Partial<Record<ControllerWrapperType, { inputId: string; name: string }>>
 }
 
@@ -334,12 +330,6 @@ export function controllerProfileDisplayName(profile: ControllerProfile): string
 export interface ControllerProfileValidationIssue {
   path: string
   message: string
-  /** `record` (the default) means the profile cannot be stored: duplicate ids,
-   * dangling references, out-of-range numbers. `configuration` means a coherent,
-   * storable state that simply does not do what the user intended. Configuration
-   * issues must stay persistable, or a profile already in that state could never
-   * be saved — including the save that repairs it (#772). */
-  kind?: 'record' | 'configuration'
 }
 
 export interface ControllerProfileValidationResult {
@@ -352,6 +342,18 @@ export function analogPinsForBoard(board: ControllerBoardProfile): number[] {
     return [33]
   }
   return [33, 34, 35, 36, 39]
+}
+
+export function controllerInputPinLabel(pin: number): string {
+  return `IO${pin}`
+}
+
+export function availableAnalogPins(
+  profile: Pick<ControllerProfile, 'board' | 'inputs'>,
+  ownInputId?: string,
+): number[] {
+  const taken = new Set(profile.inputs.filter(({ id }) => id !== ownInputId).map(({ pin }) => pin))
+  return analogPinsForBoard(profile.board).filter((pin) => !taken.has(pin))
 }
 
 export function normalizeControllerZone(zone: ControllerZone): ControllerZone {
@@ -386,6 +388,7 @@ export function validateControllerProfile(
 ): ControllerProfileValidationResult {
   const errors: ControllerProfileValidationIssue[] = []
   const inputIds = new Set<string>()
+  const usedPins = new Set<number>()
   const wrapperTypes = new Set<ControllerWrapperType>()
   const analogPins = analogPinsForBoard(profile.board)
 
@@ -395,12 +398,25 @@ export function validateControllerProfile(
 
   for (const input of profile.inputs) {
     inputIds.add(input.id)
-    if (input.signal === 'analog' && !analogPins.includes(input.pin)) {
+    if (input.signal !== 'analog') {
+      errors.push({
+        path: `inputs.${input.id}.signal`,
+        message: `Input "${input.id}" must use an analog signal.`,
+      })
+    }
+    if (!analogPins.includes(input.pin)) {
       errors.push({
         path: `inputs.${input.id}.pin`,
         message: `Input "${input.id}" uses IO${input.pin} for analog input, but ${profile.board.kind} analog inputs are ${formatIoList(analogPins)}.`,
       })
     }
+    if (usedPins.has(input.pin)) {
+      errors.push({
+        path: `inputs.${input.id}.pin`,
+        message: `IO${input.pin} is assigned to more than one input.`,
+      })
+    }
+    usedPins.add(input.pin)
     if (input.smoothing < 0 || input.smoothing > 1) {
       errors.push({
         path: `inputs.${input.id}.smoothing`,
@@ -436,13 +452,6 @@ export function validateControllerProfile(
             path: `globalTransforms.${transform.id}.inputId`,
             message: `Global transform "${transform.id}" references missing input "${transform.inputId}".`,
           })
-        } else if (input.signal !== 'analog') {
-          // D3: the Wrapper keeps its slider, and the input card shows why.
-          errors.push({
-            path: `inputs.${input.id}.signal`,
-            message: `Input "${input.id}" drives ${wrapperLabel(transform.type)}, which needs an analog signal. The Wrapper keeps its slider.`,
-            kind: 'configuration',
-          })
         }
       }
     }
@@ -451,19 +460,6 @@ export function validateControllerProfile(
         path: `globalTransforms.${transform.id}.inputId`,
         message: `Global transform "${transform.id}" references missing input "${transform.inputId}".`,
       })
-    }
-    // The pass recipe only samples analog inputs, so brightness on a digital
-    // input silently emits nothing. Name the input, not the transform: the
-    // correction belongs on the input's card (#772).
-    if (transform.type === 'hardware-brightness' && transform.enabled) {
-      const input = profile.inputs.find((candidate) => candidate.id === transform.inputId)
-      if (input && input.signal !== 'analog') {
-        errors.push({
-          path: `inputs.${input.id}.signal`,
-          message: `Input "${input.id}" drives hardware brightness, which needs an analog signal. A digital input emits nothing.`,
-          kind: 'configuration',
-        })
-      }
     }
     if (
       transform.type === 'power-cap'
@@ -628,12 +624,6 @@ export function controllerProfileValidationErrors(
 /** The subset of validation that decides whether the record may be stored.
  * Configuration issues are deliberately excluded: they are shown and corrected
  * in the UI, and blocking the write would trap the profile in its bad state. */
-export function controllerProfileRecordIssues(
-  result: ControllerProfileValidationResult,
-): ControllerProfileValidationIssue[] {
-  return result.errors.filter((error) => error.kind !== 'configuration')
-}
-
 function collectDuplicateIds(
   records: Array<{ id: string }>,
   label: string,

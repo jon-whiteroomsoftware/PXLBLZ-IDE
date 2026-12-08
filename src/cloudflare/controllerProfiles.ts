@@ -1,5 +1,4 @@
 import {
-  controllerProfileRecordIssues,
   normalizeControllerInputs,
   validateControllerProfile,
   type ControllerBoardProfile,
@@ -139,7 +138,7 @@ export async function createD1ControllerProfile(
       profile.lastKnownInstalledMap ? JSON.stringify(profile.lastKnownInstalledMap) : null,
       JSON.stringify(profile.mapFingerprints ?? []),
       JSON.stringify(profile.board),
-      JSON.stringify(profile.inputs),
+      JSON.stringify(normalizeControllerInputs(profile.inputs)),
       JSON.stringify(profile.globalTransforms),
       profile.electricalProfile ? JSON.stringify(profile.electricalProfile) : null,
       JSON.stringify(profile.patternBindings),
@@ -172,7 +171,7 @@ export async function updateD1ControllerProfile(
   )
   addAssignment(assignments, values, 'map_fingerprints_json', changes.mapFingerprints, true)
   addAssignment(assignments, values, 'board_json', changes.board, true)
-  addAssignment(assignments, values, 'inputs_json', changes.inputs, true)
+  addAssignment(assignments, values, 'inputs_json', changes.inputs && normalizeControllerInputs(changes.inputs), true)
   addAssignment(assignments, values, 'global_transforms_json', changes.globalTransforms, true)
   addAssignment(
     assignments,
@@ -208,10 +207,7 @@ export async function deleteD1ControllerProfile(
 }
 
 export function assertValidControllerProfile(profile: ControllerProfile): void {
-  // Only record-level issues block the write. A configuration issue such as
-  // hardware brightness on a digital input is coherent and storable; refusing it
-  // would lock an affected profile out of every edit, including its repair.
-  const issues = controllerProfileRecordIssues(validateControllerProfile(profile))
+  const issues = validateControllerProfile(profile).errors
   if (issues.length > 0) throw new Error(issues.map((issue) => issue.message).join('\n'))
 }
 

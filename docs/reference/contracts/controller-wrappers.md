@@ -46,10 +46,13 @@ recipe, both signatures and the saved outcome read it.
   `bindWrapperInput` keep the rule in one update. The input leaves its other
   use and the target Wrapper releases its previous input. A bound Wrapper
   turns on. Brightness turns off when its input moves. Turning a Wrapper
-  off releases its input. Deleting a driving input leaves its Wrapper on
-  with its slider.
-- **Analog only.** A digital input on a Wrapper is a storable
-  `configuration` issue on the input. The Wrapper keeps its slider.
+  off releases its input. Deleting an input turns off its Brightness or
+  leaves its Slow-mo or Dreamy enabled with its slider. The same write
+  removes the input's Pattern bindings.
+- **Analog only.** The profile uses each analog-capable board pin at most
+  once. The server refuses a whole write with a reused pin, an incapable
+  pin or a non-analog signal. Opening a legacy analog profile strips its
+  retired input annotations without changing deliverable bytes.
 - **Opt-out.** A Pattern that binds the same input to one of its own
   Controls keeps the Wrapper's slider, and its bytes match the unbound
   Wrapper's. `globalInputUsesOverriddenBy` generalises the Brightness rule,
@@ -64,10 +67,11 @@ recipe, both signatures and the saved outcome read it.
   of its value uses the same empty-history start. The skip decision ignores
   the binding. Preview emission is unchanged.
 - **Evidence.** `wrapperOutcome.inputs` names each applied, input-driven
-  Wrapper's input ID and its name at save time. The artifact signature
+  Wrapper's input ID and its pin label (for example `IO34`) at save time. The artifact signature
   gains `wrapperInputs` for those Wrappers: type, pin, signal, smoothing,
-  fallback and invert. The input's ID and name are left out, because
-  neither reaches the bytes. The reconciliation signature gains bound input
+  fallback and invert. It omits the input ID because the ID does not reach
+  the Wrapper bytes. Both signatures retain the serialized analog signal for
+  compatibility. The reconciliation signature gains bound input
   IDs, sampling settings and each binding's overridden Wrappers. An equivalent
   sampler with a different input ID can refresh saved metadata without writing
   the program. All three keys appear only
@@ -121,7 +125,9 @@ power-cycle survival. [#1273](https://github.com/jon-whiteroomsoftware/PXLBLZ-ID
 ## Live panel
 
 The active program's confirmed outcome determines membership in the Wrappers
-group. Without an outcome, the panel uses exact reserved exports from the live
+group. An input-driven row shows the saved pin from the artifact signature
+when known, otherwise the current input pin or an unresolved value. Without
+an outcome, the panel uses exact reserved exports from the live
 report. A value for an export skipped for memory is treated as leftover state
 because that skip follows a successful name check. Name conflicts, structural
 refusals, and unevaluated exports keep the reported Control in the Pattern's own

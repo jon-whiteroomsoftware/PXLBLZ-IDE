@@ -8,6 +8,10 @@ import {
   readStoredArtifactSignature,
 } from './controllerProfilePassRecipe'
 import type { ControllerProfile } from './controllerProfile'
+import { normalizeControllerInputs } from './controllerProfile'
+import { prepareControllerArtifactDelivery } from './controllerArtifactDelivery'
+import { ADOPTION_CASES, ADOPTION_PATTERN_ID, ADOPTION_PIXEL_COUNT, ADOPTION_SOURCE, prePinLabelProfile } from './controllerInputAdoptionProfiles'
+import { PRE_PIN_LABEL_DELIVERY } from './controllerInputAdoptionTestFixture'
 import { planControllerReconciliation } from './controllerReconciliation'
 import { describeProfileFreshness } from './controllerSavedPrograms'
 import { bundleWithPasses } from './passEngine'
@@ -19,6 +23,21 @@ import {
 } from './controllerLegacySignatureTestFixture'
 
 describe('controller profile pass recipe', () => {
+  it.each(ADOPTION_CASES)('preserves emitted bytes and both signatures for a pre-#1299 %s profile', (kind) => {
+    const stored = prePinLabelProfile(kind)
+    const profile = { ...stored, inputs: normalizeControllerInputs(stored.inputs) }
+    const expected = PRE_PIN_LABEL_DELIVERY[kind]
+    const renderer = { mapDim: null }
+    const prepared = prepareControllerArtifactDelivery({
+      profile, source: ADOPTION_SOURCE, artifactId: ADOPTION_PATTERN_ID,
+      pixelCount: ADOPTION_PIXEL_COUNT, ...renderer, alwaysBundle: true,
+    })
+    expect(prepared.source).toBe(expected.source)
+    expect(prepared.profileSignature).toBe(expected.artifactSignature)
+    expect(controllerProfileArtifactSignature(profile, ADOPTION_PATTERN_ID, renderer)).toBe(expected.requestedSignature)
+    expect(controllerProfileReconciliationSignature(profile)).toBe(expected.reconciliationSignature)
+  })
+
   it('matches a live controller by stable device id before last-seen IP', () => {
     const byIp = defaultControllerProfile({ id: 'ip', ip: '10.0.0.5' })
     const byDevice = defaultControllerProfile({
@@ -128,8 +147,7 @@ describe('controller profile pass recipe', () => {
   it('compares old digital brightness metadata as an unapplied transform (#1274)', () => {
     const profile = legacySignatureProfile()
     const inputs = profile.inputs.map((input) => ({ ...input, signal: 'digital' as const }))
-    const digitalProfile: ControllerProfile = { ...profile, inputs, patternBindings: [] }
-    const withoutBrightness = { ...digitalProfile, globalTransforms: [] }
+    const withoutBrightness = { ...profile, patternBindings: [], globalTransforms: [] }
     const renderer = { mapDim: null }
     const oldSignature = JSON.stringify({
       version: 1,
@@ -138,13 +156,8 @@ describe('controller profile pass recipe', () => {
       bindings: [],
       renderer,
     })
-    const source = 'export function render(i) { rgb(i, 0, 0) }'
-    expect(bundleWithPasses(source, {}, controllerProfilePassRecipe(digitalProfile, source)).code).toBe(
-      bundleWithPasses(source, {}, controllerProfilePassRecipe(withoutBrightness, source)).code,
-    )
-    expect(controllerProfileReconciliationSignature(digitalProfile)).toBe(controllerProfileReconciliationSignature(withoutBrightness))
     const current = controllerProfileArtifactSignature(withoutBrightness, null, renderer)
-    expect(controllerProfileArtifactSignature(digitalProfile, null, renderer)).toBe(current)
+    expect(readStoredArtifactSignature(oldSignature).kind).toBe('recognized')
     expect(normalizeStoredArtifactSignature(oldSignature)).toBe(current)
   })
 
@@ -615,7 +628,6 @@ function hardwareBrightnessProfile(): ControllerProfile {
     inputs: [
       {
         id: 'brightness-pot',
-        name: 'Brightness pot',
         pin: 33,
         signal: 'analog',
         smoothing: 0.2,
@@ -646,7 +658,6 @@ function patternBindingProfile(): ControllerProfile {
     inputs: [
       {
         id: 'speed-pot',
-        name: 'Speed pot',
         pin: 33,
         signal: 'analog',
         smoothing: 0.25,

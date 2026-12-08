@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wrappers and Inputs rethink (#1235)</title>
+<style>
+:root{--bg:#09090b;--seam:#27272a;--seam2:#3f3f46;--live:#fbbf24;--ok:#34d399;--tour:#c4b5fd;
+--t1:#f4f4f5;--t2:#a1a1aa;--t3:#71717a;--t4:#52525b;
+--mono:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,monospace;--sans:'Geist Variable','Geist',Inter,-apple-system,system-ui,sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:var(--bg);color:var(--t1);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+button,select,input{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+.mono{font-family:var(--mono)}
+
+/* scaffolding, not part of the design */
+.tour{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 16px;background:#1a1626;border-bottom:1px solid #3b3260;color:var(--tour);font:12px var(--mono)}
+.tour button{padding:4px 10px;border:1px solid #4c4180;border-radius:6px;color:var(--tour)}
+.tour button[aria-pressed=true]{background:#2c2450;color:#fff}
+
+.frame{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);min-height:calc(100vh - 42px)}
+.mid{border-right:1px solid var(--seam);min-width:0}
+.right{min-width:0;padding:18px 20px}
+.hd{display:flex;align-items:center;gap:10px;padding:10px 24px;border-bottom:1px solid var(--seam);font:15px var(--mono)}
+.hd .kind{font-size:11px;letter-spacing:.1em;color:var(--t3);border:1px solid var(--seam2);border-radius:5px;padding:2px 8px}
+section{padding:22px 24px;border-bottom:1px solid var(--seam)}
+h2{margin:0;font:500 11px var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--t2)}
+h2 .n{color:var(--t4);letter-spacing:0}
+.lede{margin:10px 0 14px;color:var(--t3);font-size:13.5px}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border:1px solid var(--seam2);border-radius:7px;font-size:13px;color:var(--t1)}
+.btn:hover{border-color:var(--t3)}
+.btn.quiet{color:var(--t2)}
+.btn.danger:hover{border-color:#7f1d1d;color:#fca5a5}
+
+/* inputs */
+.chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.chip{display:inline-flex;align-items:baseline;gap:8px;padding:4px 11px;border:1px solid var(--seam2);border-radius:7px;font:13px var(--mono);color:var(--t2)}
+.chip.used{color:var(--live)}
+.chip[aria-expanded=true]{border-color:var(--t2)}
+.tune{display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px 22px;margin-top:14px;padding-top:14px;border-top:1px solid var(--seam)}
+.field{display:flex;flex-direction:column;gap:4px}
+.field label,.field .lab{font:10px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--t3)}
+.field select,.field input[type=number],.field input[type=text]{background:none;border:0;border-bottom:1px solid var(--seam2);padding:2px 0;font:13px var(--mono);color:var(--t1);min-width:0}
+.field select{width:6.5rem}.field input[type=number]{width:4rem}.field input[type=text]{width:9rem}
+.field select option{background:#18181b}
+.unit{font:12px var(--mono);color:var(--t3)}
+.check{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--t2);padding-bottom:3px}
+.check input{accent-color:var(--live)}
+.pins{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px;padding-top:14px;border-top:1px solid var(--seam)}
+.pins .lab{font:10px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--t3)}
+
+/* wrapper rows: one aligned choice per Wrapper */
+.wrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:9px 0;border-top:1px solid var(--seam)}
+.wname{width:108px;font-weight:500;font-size:14.5px}
+.cells{display:flex;flex-wrap:wrap;gap:6px}
+.cell{width:62px;height:28px;border:1px solid var(--seam2);border-radius:6px;font:12px var(--mono);color:var(--t2)}
+.cell:hover{border-color:var(--t3);color:var(--t1)}
+.cell[aria-checked=true]{border-color:rgba(251,191,36,.6);background:#1c1a12;color:var(--live)}
+.cell.off[aria-checked=true]{border-color:var(--t3);background:#18181b;color:var(--t1)}
+.cell.gap{visibility:hidden}
+.cell.ghost{width:auto;padding:0 10px;border-style:dashed;color:var(--t3)}
+.aside{margin-left:10px;font:11.5px var(--mono);color:var(--t3)}
+.aside .skip{color:var(--live);text-decoration:underline;text-decoration-color:rgba(251,191,36,.4);text-underline-offset:2px}
+.stub{margin:2px 0 8px 114px;padding:8px 12px;border:1px dashed var(--seam2);border-radius:6px;font:11.5px var(--mono);color:var(--t4)}
+
+/* pattern bindings */
+.brow{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 20px;padding:10px 0;border-top:1px solid var(--seam)}
+.brow .sp{flex:1}
+
+/* saved pane */
+.status{display:flex;align-items:center;gap:12px;margin:10px 0 18px;font-size:14px}
+.bar{flex:1;height:5px;border-radius:3px;background:var(--seam2);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ok);transition:width .25s}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font:500 10px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--t3);padding:6px 0;border-bottom:1px solid var(--seam)}
+td{padding:9px 0;border-bottom:1px solid #1c1c1f;vertical-align:middle}
+td.nm{color:var(--live);font-weight:500;padding-left:14px}
+td.tg{text-align:right;padding-right:14px}
+td.st{width:20px}
+.tag{display:inline-block;margin-left:4px;border:1px solid var(--seam2);border-radius:4px;padding:0 5px;font:10px/16px var(--mono);color:var(--t2);white-space:nowrap}
+.tag.skipped{border-style:dashed;color:var(--t3)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--ok)}
+.dot.waiting{background:var(--t4)}
+.dot.writing{background:var(--live)}
+.grp{margin:20px 0 6px;font:500 13px var(--mono);color:var(--t1)}
+.grp .n{color:var(--t4)}
+.sum{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 12px}
+.sum .tag{margin-left:0}
+.sum .tag.leaving{opacity:.4}
+.note{font:11.5px var(--mono);color:var(--t3);padding-bottom:3px}
+
+@media (max-width:860px){.frame{grid-template-columns:1fr}.mid{border-right:0}}
+@media (max-width:560px){section{padding:18px 16px}.wname{width:100%}.aside{margin-left:0;width:100%}.stub{margin-left:0}.cell{width:56px}}
+</style>
+</head>
+<body>
+<div class="tour" id="tour"></div>
+<div class="frame">
+  <div class="mid">
+    <div class="hd"><span>Bike Lights</span><span class="kind">CONTROLLER</span></div>
+    <div id="page"></div>
+  </div>
+  <div class="right" id="saved"></div>
+</div>
+<script>
+const PATTERNS = ['color twinkle bounce','Construction Chase (Classic)','Construction Chase 2','Highway Patrol','Lowrider','Pinball Machine','slow color shift','spin cycle','Submarine Sonar']
+const ANALOG = [33,34,35,36,39]
+const WRAPPERS = [
+  {id:'slow-mo', name:'Slow-mo', slider:true},
+  {id:'dreamy', name:'Dreamy', slider:true},
+  {id:'brightness', name:'Brightness', slider:false},
+]
+// Pinball Machine has no memory left for Slow-mo's buffers.
+const SKIPS = {'slow-mo':['Pinball Machine'], dreamy:[]}
+let nextId = 1
+const input = (pin) => ({id:'i'+(nextId++), pin, smoothing:20, fallback:50, invert:false})
+
+const SCENARIOS = {
+  'New Controller': () => ({inputs:[], w:{'slow-mo':'off',dreamy:'off',brightness:'off'}, power:false, bindings:[]}),
+  'Two knobs wired': () => { const a=input(34), b=input(36); return {inputs:[a,b], w:{'slow-mo':a.id,dreamy:'slider',brightness:b.id}, power:false, bindings:[]} },
+  'One Pattern binding': () => { const a=input(34), b=input(36); return {inputs:[a,b], w:{'slow-mo':a.id,dreamy:'slider',brightness:b.id}, power:false, bindings:[{id:'b'+(nextId++),pattern:'Lowrider',control:'sliderSpeed',inputId:a.id}]} },
+}
+let scenario = 'Two knobs wired'
+let S, ui, rows, run, debounce, writeTimer, lastSignature
+
+const byId = (id) => S.inputs.find((i) => i.id === id)
+const analogInputs = () => [...S.inputs].sort((a,b) => a.pin - b.pin)
+const inputUsed = (id) => Object.values(S.w).includes(id) || S.bindings.some((b) => b.inputId === id)
+const freePins = () => ANALOG.filter((pin) => !S.inputs.some((i) => i.pin === pin))
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
+
+const SUMMARY = ['slow-mo','dreamy','bright','power']
+// A pill the profile no longer asks for stays, dimmed, until the last saved Pattern has lost it.
+const wanted = (k) => k === 'bright' ? S.w.brightness !== 'off' : k === 'power' ? S.power : S.w[k] !== 'off'
+// What one Pattern's saved bytes carry, and how that differs from the profile.
+function desired(pattern) {
+  const carries = [], tags = []
+  const bound = S.bindings.filter((b) => b.pattern === pattern)
+  for (const w of ['slow-mo','dreamy']) if (S.w[w] !== 'off') {
+    if (SKIPS[w].includes(pattern)) tags.push({text: w+' skipped', skipped:true}); else carries.push(w)
+  }
+  if (S.w.brightness !== 'off' && !bound.some((b) => b.inputId === S.w.brightness)) carries.push('bright')
+  if (S.power) carries.push('power')
+  for (const b of bound) { const i = byId(b.inputId); if (i) tags.push({text:`IO${i.pin} → ${b.control}`}) }
+  return {carries, tags}
+}
+function signature() {
+  return JSON.stringify({w:S.w, power:S.power, bindings:S.bindings, inputs:S.inputs.filter((i) => inputUsed(i.id))})
+}
+function load(name) {
+  scenario = name; S = SCENARIOS[name](); ui = {open:null, adding:false}
+  clearTimeout(debounce); clearTimeout(writeTimer); run = null
+  rows = PATTERNS.map((name) => ({name, status:'current', saved:desired(name)}))
+  lastSignature = signature(); render()
+}
+function changed() {
+  const next = signature()
+  if (next !== lastSignature) { lastSignature = next; clearTimeout(debounce); debounce = setTimeout(startRun, 600) }
+  render()
+}
+function startRun() {
+  clearTimeout(writeTimer)
+  run = {done:0, paused:false}
+  rows.forEach((r) => { r.status = 'waiting' })
+  step()
+}
+function step() {
+  if (!run || run.paused) { render(); return }
+  if (run.done >= rows.length) { run = null; render(); return }
+  rows[run.done].status = 'writing'; render()
+  writeTimer = setTimeout(() => { const r = rows[run.done]; r.saved = desired(r.name); r.status = 'current'; run.done += 1; step() }, 520)
+}
+function release(id) {
+  for (const w of WRAPPERS) if (S.w[w.id] === id) S.w[w.id] = w.slider ? 'slider' : 'off'
+}
+
+function renderPage() {
+  const analog = analogInputs()
+  const chips = [...S.inputs].sort((a,b) => a.pin - b.pin).map((i) => `<button class="chip ${inputUsed(i.id)?'used':''}" data-k="chip-${i.id}" data-act="chip" data-id="${i.id}" aria-expanded="${ui.open===i.id}">IO${i.pin}</button>`).join('')
+  const open = byId(ui.open)
+  const tune = open ? `<div class="tune">
+      <div class="field"><label>Pin</label><select data-k="pin" data-field="pin" aria-label="IO${open.pin} pin">${[open.pin,...freePins()].map((p) => `<option ${p===open.pin?'selected':''}>IO${p}</option>`).join('')}</select></div>
+      <div class="field"><label>Smoothing</label><span><input type="number" min="0" max="100" value="${open.smoothing}" data-k="smoothing" data-field="smoothing" aria-label="IO${open.pin} smoothing"> <span class="unit">%</span></span></div>
+      <div class="field"><label>Fallback</label><span><input type="number" min="0" max="100" value="${open.fallback}" data-k="fallback" data-field="fallback" aria-label="IO${open.pin} fallback"> <span class="unit">%</span></span></div>
+      <label class="check"><input type="checkbox" ${open.invert?'checked':''} data-k="invert" data-field="invert">Invert</label>
+      <span style="flex:1"></span>
+      <button class="btn danger" data-act="remove-input" data-id="${open.id}" aria-label="Remove IO${open.pin}">Remove</button>
+    </div>` : ''
+  const free = freePins()
+  const adding = ui.adding ? `<div class="pins" role="group" aria-label="Pin for the new input">
+      <span class="lab">Pin</span>
+      ${free.map((p) => `<button class="btn mono" data-k="pin-${p}" data-act="add-pin" data-pin="${p}">IO${p}</button>`).join('')}
+      <button class="btn quiet" data-act="add-cancel">Cancel</button>
+    </div>` : ''
+
+  const wrapperRows = WRAPPERS.map((w) => {
+    const value = S.w[w.id]
+    const cell = (v, label, extra='') => `<button class="cell ${extra}" role="radio" aria-checked="${value===v}" data-k="cell-${w.id}-${v}" data-act="cell" data-w="${w.id}" data-v="${v}">${label}</button>`
+    const cells = [cell('off','Off','off'), w.slider ? cell('slider','Slider') : (analog.length ? '<span class="cell gap"></span>' : ''), ...analog.map((i) => cell(i.id, 'IO'+i.pin))]
+    if (!w.slider && analog.length === 0) cells.push(`<button class="cell ghost" data-k="ghost" data-act="add-open">Add an input</button>`)
+    return `<div class="wrow"><span class="wname" id="w-${w.id}">${w.name}</span><span class="cells" role="radiogroup" aria-labelledby="w-${w.id}">${cells.join('')}</span></div>`
+  }).join('')
+  const powerRow = `<div class="wrow"><span class="wname" id="w-power">Power limit</span><span class="cells" role="radiogroup" aria-labelledby="w-power">
+      <button class="cell off" role="radio" aria-checked="${!S.power}" data-k="power-off" data-act="power" data-v="0">Off</button>
+      <button class="cell" role="radio" aria-checked="${S.power}" data-k="power-on" data-act="power" data-v="1">On</button></span>
+      <span class="aside">25% fixed cap</span></div>${S.power?'<div class="stub">Power limit settings, unchanged from today</div>':''}`
+
+  const consequence = (b) => WRAPPERS.filter((w) => S.w[w.id] === b.inputId).map((w) => `no ${w.id === 'brightness' ? 'bright' : w.id}`).join(' · ')
+  const bindingRows = S.bindings.map((b) => `<div class="brow">
+      <div class="field"><label>Pattern</label><select data-k="bp-${b.id}" data-bfield="pattern" data-id="${b.id}" aria-label="Binding Pattern">${PATTERNS.map((p) => `<option ${p===b.pattern?'selected':''}>${esc(p)}</option>`).join('')}</select></div>
+      <div class="field"><label>Control</label><input type="text" value="${esc(b.control)}" data-k="bc-${b.id}" data-bfield="control" data-id="${b.id}" aria-label="Binding Control"></div>
+      <div class="field"><label>Input</label><select data-k="bi-${b.id}" data-bfield="inputId" data-id="${b.id}" aria-label="Binding input">${[...S.inputs].sort((a,c) => a.pin-c.pin).map((i) => `<option value="${i.id}" ${i.id===b.inputId?'selected':''}>IO${i.pin}</option>`).join('')}</select></div>
+      <span class="note">${consequence(b)}</span>
+      <span class="sp"></span><button class="btn danger" data-act="remove-binding" data-id="${b.id}" aria-label="Remove ${esc(b.pattern)} binding">Remove</button>
+    </div>`).join('')
+
+  document.getElementById('page').innerHTML = `
+    <section>
+      <h2>Inputs</h2>
+      <p class="lede">Potentiometers wired to the board.</p>
+      <div class="chips">${chips}${free.length?`<button class="btn" data-k="add" data-act="add-open" aria-expanded="${ui.adding}">+ Add input</button>`:''}</div>
+      ${adding}${tune}
+    </section>
+    <section>
+      <h2>Wrappers</h2>
+      <p class="lede">Added to every Pattern PXLBLZ saves on this Controller.</p>
+      ${wrapperRows}${powerRow}
+    </section>
+    <section>
+      <h2>Pattern bindings</h2>
+      <p class="lede">One Pattern's own Control on an input.</p>
+      ${bindingRows}
+      <div style="padding-top:${S.bindings.length?10:0}px">${S.inputs.length?'<button class="btn" data-k="add-binding" data-act="add-binding">+ Add binding</button>':''}</div>
+    </section>`
+}
+
+function renderSaved() {
+  const total = rows.length
+  const current = rows.filter((r) => r.status === 'current').length
+  let status
+  if (run) {
+    const label = run.paused ? `Paused at ${run.done} of ${total}` : `Updating ${Math.min(run.done+1,total)} of ${total}`
+    status = `<span class="bar"><i style="width:${Math.round(run.done/total*100)}%"></i></span><span>${label}</span><button class="btn quiet" data-k="pause" data-act="pause">${run.paused?'Resume':'Pause'}</button>`
+  } else status = `<span>${current} of ${total} up to date</span>`
+  document.getElementById('saved').innerHTML = `
+    <h2>Saved by PXLBLZ <span class="n">(${total})</span></h2>
+    <div class="status">${status}</div>
+    <div class="grp">Patterns <span class="n">(${total})</span></div>
+    <div class="sum">${SUMMARY.filter((k) => rows.some((r) => r.saved.carries.includes(k))).map((k) => `<span class="tag ${wanted(k)?'':'leaving'}">${k}</span>`).join('')}</div>
+    <table><thead><tr><th style="padding-left:14px">Pattern</th><th></th><th></th></tr></thead><tbody>
+    ${rows.map((r) => `<tr><td class="nm">${esc(r.name)}</td><td class="tg">${r.saved.tags.map((t) => `<span class="tag ${t.skipped?'skipped':''}">${esc(t.text)}</span>`).join('')}</td><td class="st"><span class="dot ${r.status}" title="${r.status}"></span></td></tr>`).join('')}
+    </tbody></table>
+    <div class="grp">Shows <span class="n">(0)</span></div>`
+}
+
+function render() {
+  const key = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : null
+  document.getElementById('tour').innerHTML = `<span>Mock-up states (this bar is scaffolding):</span>` + Object.keys(SCENARIOS).map((name) => `<button data-act="scenario" data-name="${name}" aria-pressed="${name===scenario}">${name}</button>`).join('')
+  renderPage(); renderSaved()
+  if (key) { const el = document.querySelector(`[data-k="${key}"]`); if (el) el.focus() }
+}
+
+document.addEventListener('click', (event) => {
+  const el = event.target.closest('[data-act]'); if (!el) return
+  const {act, id} = el.dataset
+  if (act === 'scenario') return load(el.dataset.name)
+  if (act === 'chip') { ui.open = ui.open === id ? null : id; ui.adding = false }
+  if (act === 'add-open') { ui.adding = !ui.adding || el.classList.contains('ghost'); ui.open = null }
+  if (act === 'add-cancel') ui.adding = false
+  if (act === 'add-pin') { S.inputs.push(input(Number(el.dataset.pin))); ui.adding = false }
+  if (act === 'remove-input') { release(id); S.bindings = S.bindings.filter((b) => b.inputId !== id); S.inputs = S.inputs.filter((i) => i.id !== id); ui.open = null }
+  if (act === 'cell') {
+    const {w, v} = el.dataset
+    // A knob drives one Wrapper. Choosing it here moves it; the other Wrapper
+    // falls back to its slider, and Brightness falls back to off.
+    if (v !== 'off' && v !== 'slider') for (const other of WRAPPERS) if (other.id !== w && S.w[other.id] === v) S.w[other.id] = other.slider ? 'slider' : 'off'
+    S.w[w] = v
+  }
+  if (act === 'power') S.power = el.dataset.v === '1'
+  if (act === 'add-binding') S.bindings.push({id:'b'+(nextId++), pattern:PATTERNS[0], control:'sliderSpeed', inputId:[...S.inputs].sort((a,b) => a.pin-b.pin)[0].id})
+  if (act === 'remove-binding') S.bindings = S.bindings.filter((b) => b.id !== id)
+  if (act === 'pause' && run) { run.paused = !run.paused; clearTimeout(writeTimer); if (!run.paused) { step(); return } rows.forEach((r) => { if (r.status === 'writing') r.status = 'waiting' }) }
+  changed()
+})
+document.addEventListener('change', (event) => {
+  const el = event.target
+  if (el.dataset.field) {
+    const open = byId(ui.open); if (!open) return
+    const f = el.dataset.field
+    if (f === 'pin') open.pin = Number(el.value.slice(2))
+    if (f === 'smoothing' || f === 'fallback') open[f] = Math.max(0, Math.min(100, Number(el.value) || 0))
+    if (f === 'invert') open.invert = el.checked
+    changed()
+  }
+  if (el.dataset.bfield) {
+    const b = S.bindings.find((x) => x.id === el.dataset.id); if (!b) return
+    b[el.dataset.bfield] = el.value; changed()
+  }
+})
+load(scenario)
+</script>
+</body>
+</html>

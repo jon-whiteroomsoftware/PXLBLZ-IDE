@@ -7,9 +7,11 @@ first four Wrappers, the Controller profile page that presents them, and the
 preview controls that ship alongside.
 
 Epic: [#1235](https://github.com/jon-whiteroomsoftware/PXLBLZ-IDE/issues/1235).
-Prototype: [`wrappers-ux-prototype.html`](wrappers-ux-prototype.html), accepted
-by Jon on 2026-11-25. The violet tour bar in the prototype is scaffolding; the
-page above it is the design. This document supersedes
+Profile redesign: [`wrappers-inputs-rethink.html`](wrappers-inputs-rethink.html),
+accepted by Jon on 2026-12-08 and recorded in [#1298](https://github.com/jon-whiteroomsoftware/PXLBLZ-IDE/issues/1298).
+The violet tour bar is scaffolding. The
+[`wrappers-ux-prototype.html`](wrappers-ux-prototype.html) prototype records
+the original 2026-11-25 design. This document supersedes
 [`device-wide-calm-control.md`](device-wide-calm-control.md) and the "Native
 controls for Slow-mo and Dreamy" section of
 [`controller-pattern-source-url-import.md`](controller-pattern-source-url-import.md)
@@ -32,18 +34,18 @@ Three terms carry the design.
   Controller saves its value per Pattern, like any slider the Pattern's author
   wrote.
 
-| Wrapper | Wrapper Control | Hardware input |
-| --- | --- | --- |
-| Slow-mo | one slider | optional |
-| Dreamy | one slider | optional |
-| Power limit | none | none |
-| Brightness | none | required |
+| Always-listed Wrapper | Off | Slider | Input or On |
+| --- | --- | --- | --- |
+| Slow-mo | yes | one per Pattern | one input |
+| Dreamy | yes | one per Pattern | one input |
+| Brightness | yes | none | one input |
+| Power limit | yes | none | On with existing settings |
 
 Slow-mo and Dreamy are separate Wrappers. Each works with no hardware input:
 the slider on the Controller is the control. Binding a potentiometer is an
 optional second step that replaces the slider with the knob. Brightness has no
-software form, because the firmware already has a brightness slider; it exists
-in a profile only while an input drives it.
+software form because the firmware already has a brightness slider. Its row
+is always present, but Brightness does nothing until an input drives it.
 
 Wrappers apply to Patterns. A Show saved on a Controller is excepted from
 Slow-mo and Dreamy, and whether Shows ever take them is deferred. Power limit
@@ -68,7 +70,7 @@ Jon's words are recorded verbatim on the epic. This table is an index.
 | 12 | A wrapped Pattern at defaults runs within 10% of unwrapped | same |
 | 17 | The prototype's page shape is accepted | [17 to 24](https://github.com/jon-whiteroomsoftware/PXLBLZ-IDE/issues/1235#issuecomment-7169476459) |
 | 18 | A reason for a skipped Wrapper uses progressive disclosure | same |
-| 19 | Brightness is absent until an input is selected | same |
+| 19 | Brightness is absent until an input is selected (superseded by 32) | same |
 | 20 | A bound input covers every wrapped Pattern, with a per-Pattern opt-out | same |
 | 21 | The preview restores each Pattern's last values | same |
 | 22 | The preview sliders ship and `?slowmo=1` goes | same |
@@ -78,6 +80,16 @@ Jon's words are recorded verbatim on the epic. This table is an index.
 | 27 | The Controller panel needs no note for a Pattern skipped for memory | [27 to 29](https://github.com/jon-whiteroomsoftware/PXLBLZ-IDE/issues/1235#issuecomment-7169979485) |
 | 30 | Both Wrapper Controls read as amounts, with the left end off | [30, 31](https://github.com/jon-whiteroomsoftware/PXLBLZ-IDE/issues/1235#issuecomment-7171646073) |
 | 31 | Power limit and Brightness still apply to Shows | same |
+| 32 | Use pin-labeled inputs in their own section and choose the direction of control from the Wrapper. Always show Brightness. | [32 to 41](https://github.com/jon-whiteroomsoftware/PXLBLZ-IDE/issues/1235#issuecomment-7521240396) |
+| 33 | Inputs are analog only | same |
+| 34 | No pin can be selected twice | same |
+| 35 | Drop the skipped count from Wrapper rows | same |
+| 36 | Saved by PXLBLZ has Wrapper pills per group with no counts on the pills | same |
+| 37 | Keep Pattern bindings and their per-Pattern opt-out | same |
+| 38 | Choosing an already-assigned input moves it | same |
+| 39 | Add inputs only in the Inputs section | same |
+| 40 | Rewrite scheduling stays the same | same |
+| 41 | Record the design and dispatch implementation in separate slices | same |
 
 Decision 5 (Shows are not wrapped) was reopened by decision 24 and settled for
 now by decisions 25 and 31.
@@ -180,34 +192,31 @@ Wrapper off.
 
 ## 5. Controller profile model
 
-**Wrappers are profile transforms.** `globalTransforms` gains a Slow-mo and a
-Dreamy member, each with `enabled` and an optional `inputId`. The column is
-JSON, so the two new members need no migration. Power limit and Brightness keep
-their present records.
+**Wrappers are profile transforms.** An off transform is disabled. Slow-mo and
+Dreamy use their sliders when enabled without an `inputId`, or use one input
+when enabled with that ID. Brightness is off or uses an input. Power limit
+keeps its existing settings.
+
+**Inputs are facts about the board.** A pin such as `IO34` identifies one
+analog input. The profile stores tuning and an internal ID for binding
+references, not a separate name. The inputs column is JSON, so the redesign
+needs no migration. Removing an input clears its Pattern bindings and
+returns its Wrapper to Slider (Slow-mo or Dreamy) or Off (Brightness).
 
 **Signatures follow what was applied.** The artifact signature covers enabled
 Wrappers and their input bindings, because both change the code. It is computed
 after the skip decision. A Pattern saved without a skipped Wrapper is therefore
-up to date, not permanently stale. A profile with neither Wrapper enabled
-produces the same signature as today, so adopting this change rewrites nothing
-on its own.
+up to date, not permanently stale. The redesign preserves emitted bytes and
+both signatures for existing analog profiles with distinct pins, so adopting
+it alone starts no rewrites. Both signatures retain the constant analog signal.
 
 **Values are not code.** Moving a Wrapper Control changes a value on the
 Controller and never schedules a rewrite. A rewrite must leave each saved value
 as it found it. If #1273 shows the firmware drops values when a Pattern is
 overwritten in place, the rewrite reads them first and writes them back.
 
-**Rewrites are always on.** `keepPatternsUpToDate` is removed from the model,
-the store, the Worker and the D1 schema. A change to the reconciliation
-signature always schedules a run, and connecting a Controller with stale
-managed artifacts starts one. Existing profiles that had the switch off start
-rewriting stale artifacts on their next connect (decision 9).
-
-The schema change has an order. The Worker names `keep_patterns_up_to_date` in
-its queries, and a push to `main` deploys the Worker, so dropping the column
-before the code that stops naming it is live breaks every profile read. The
-code goes first and is published; the migration that drops the column follows
-as its own candidate.
+**Rewrite scheduling stays the same.** A change to the reconciliation signature
+schedules a run. Connecting a Controller with stale managed artifacts starts one.
 
 **One run.** A change made while a run is pending or running folds into that
 run. There is never a second run for one Controller. A disconnect leaves the
@@ -215,18 +224,23 @@ remaining artifacts waiting, and reconnecting resumes from them.
 
 ## 6. Controller profile page
 
-The page has three parts, in this order: Wrappers, Inputs, and what PXLBLZ has
-saved on the Controller. The prototype is the reference for layout and wording.
+The redesign separates wiring, Wrapper control and per-Pattern exceptions.
+The [mock-up](wrappers-inputs-rethink.html) governs layout and wording.
 
-**Wrappers.** One row per Wrapper with a switch. Slow-mo and Dreamy rows state
-their source, "slider, set per Pattern" or the bound input, and offer "Bind
-input". Power limit carries its percentage. Brightness has no switch and no
-row until an input drives it.
+**Inputs.** One chip per pin. Add input offers only free analog pins. Selecting
+a chip opens pin, smoothing, fallback, invert and remove controls. Inputs are
+created here and do not assign Wrappers.
 
-**Inputs.** One entry per physical control. An input can drive one Wrapper for
-every Pattern, and can also be used for one Pattern's own Control. Binding
-works from either side: "Bind input" on a Wrapper, or "Use for a Wrapper" on an
-input. Both write the same record.
+**Wrappers.** All four rows are visible. Each row is one choice in aligned
+columns. Slow-mo and Dreamy offer Off, Slider or an input. Brightness offers
+Off or an input. Power limit offers Off or On above its existing settings.
+An input drives one Wrapper. Choosing an occupied input moves it and leaves
+the previous Wrapper on Slider or Off, as appropriate.
+
+**Pattern bindings.** An independent section attaches a Pattern's own Control
+to one input. Keep the existing target kinds and fields. If that input also
+drives a Wrapper, this Pattern uses it for its own Control and the row says
+"no slow-mo", "no dreamy" or "no bright".
 
 **Saved by PXLBLZ.** One progress line covers two groups, Patterns and Shows.
 There is no keep-up-to-date switch. The line reads "N of M up to date" at rest,
@@ -235,25 +249,26 @@ change folded into the run, and "n waiting for <Controller>" while offline. A
 run can be paused and resumed. A pause lasts for the browser session and is
 not stored in the profile.
 
-Each row shows a tag for every Wrapper applied to it. A Wrapper that was
-skipped for a Pattern shows as a greyed tag. Hover or keyboard focus reveals
-the reason, for example "Skipped: not enough memory. Needs 2,340 array words,
-512 free." The Wrapper's row carries a count, "1 skipped", that points at the
-affected rows. No reason is visible at rest.
+Each group shows one set of pills for the Wrappers carried by its saved
+artifacts, with no counts. A row shows a tag only where it differs, for a skip
+or a Pattern binding. Hover or keyboard focus reveals the skip reason. The
+Wrapper row no longer carries the skipped count. A group pill dims while its
+Wrapper is being removed and drops out when the last affected Pattern is
+rewritten ([decision 42](https://github.com/jon-whiteroomsoftware/PXLBLZ-IDE/issues/1235#issuecomment-7521611642)).
 
 The Shows group carries one line while Slow-mo or Dreamy is on: "Shows keep
 their own timing: no Slow-mo or Dreamy." It names only the Wrappers that are
-on. Show rows carry tags for Power limit and Brightness and no greyed tags. A
-greyed tag means one thing: a Pattern that was tried and skipped.
+on. Its group can carry Power limit and Brightness pills and does not carry
+skipped timing tags.
 
 ## 7. Controller panel
 
 The panel lists a wrapped Pattern's Wrapper Controls in a "Wrappers" group,
 above and apart from the Pattern's own Controls. A Pattern with its own "speed"
 Control and a Slow-mo Wrapper Control shows both without confusion. A Wrapper
-Control driven by an input shows the input's name in place of the slider.
-The panel looks up the saved input ID in the current profile and uses the
-name from the saved outcome if the profile no longer has that input.
+Control driven by an input shows its `IO<pin>` label in place of the slider.
+The panel uses the pin carried by the active program's artifact when it is
+known, so it still describes the right pin after the input moves or is removed.
 
 The saved outcome for the active program determines which Wrapper Controls
 appear. When that outcome is unavailable, the panel uses the reserved export

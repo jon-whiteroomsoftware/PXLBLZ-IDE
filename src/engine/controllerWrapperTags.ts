@@ -214,7 +214,7 @@ export function wrapperBindingChoices(profile: ControllerProfile, type: Controll
     const current = assigned.get(input.id)
     return {
       id: input.id,
-      label: `IO${input.pin} ${input.name}${current ? ` (now ${WRAPPER_INPUT_NAMES[current]})` : ''}`,
+      label: `IO${input.pin}${current ? ` (now ${WRAPPER_INPUT_NAMES[current]})` : ''}`,
     }
   })
 }

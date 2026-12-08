@@ -276,7 +276,7 @@ describe('controllerProfileStore', () => {
       globalTransforms: profile.globalTransforms.map((transform) =>
         transform.type === 'power-cap' ? { ...transform, maxDuty: 0.4 } : transform),
     })
-    await useControllerProfileStore.getState().addInput('ctrl-1')
+    await useControllerProfileStore.getState().addInput('ctrl-1', 33)
     expect(scheduled).toEqual([])
 
     const enabled = useControllerProfileStore.getState().profiles[0].globalTransforms.map(
@@ -296,7 +296,7 @@ describe('controllerProfileStore', () => {
     const profile = defaultControllerProfile({ id: 'ctrl-1', now: 1 })
     setPersonalContentProvider(memoryProvider([profile]))
     await useControllerProfileStore.getState().loadProfiles()
-    await useControllerProfileStore.getState().addInput('ctrl-1')
+    await useControllerProfileStore.getState().addInput('ctrl-1', 33)
     await useControllerProfileStore.getState().addPatternBinding('ctrl-1', 'pat-1', 'input0')
 
     expect(useControllerProfileStore.getState().profiles[0].patternBindings).toHaveLength(1)
@@ -307,7 +307,52 @@ describe('controllerProfileStore', () => {
     expect(useControllerProfileStore.getState().profiles[0].patternBindings).toEqual([])
   })
 
-  it('drops the retired input role on load so later writes cannot persist it (#772)', async () => {
+  it('clears Brightness in the same accepted write that removes its input and bindings', async () => {
+    const base = defaultControllerProfile({ id: 'ctrl-1', now: 1 })
+    const dial = { id: 'dial', pin: 33, signal: 'analog' as const, smoothing: 0.2, fallback: 0.5, invert: false }
+    const spare = { ...dial, id: 'spare', pin: 34 }
+    const profile = {
+      ...base,
+      inputs: [dial, spare],
+      patternBindings: [
+        { id: 'removed', patternId: 'pat-1', inputId: dial.id, target: { kind: 'call-exported-slider' as const, name: 'sliderSpeed' } },
+        { id: 'retained', patternId: 'pat-2', inputId: spare.id, target: { kind: 'call-exported-slider' as const, name: 'sliderSpeed' } },
+      ],
+    }
+    const provider = memoryProvider([profile])
+    const update = provider.updateControllerProfile
+    const accepted = vi.fn<typeof update>(async (id, changes) => {
+      const [previous] = await provider.listControllerProfiles()
+      assertValidControllerProfile({ ...previous, ...changes })
+      await update(id, changes)
+    })
+    setPersonalContentProvider({ ...provider, updateControllerProfile: accepted })
+    const store = () => useControllerProfileStore.getState()
+    await store().loadProfiles()
+    await store().assignHardwareBrightness(profile.id, dial.id)
+    const [bound] = await provider.listControllerProfiles()
+    expect(bound.globalTransforms).toEqual(bindGlobalInputUse(base.globalTransforms, 'hardware-brightness', dial.id))
+    expect(bound).toEqual({ ...profile, updatedAt: bound.updatedAt, globalTransforms: bound.globalTransforms })
+    accepted.mockClear()
+
+    await store().removeInput(profile.id, dial.id)
+    expect(accepted).toHaveBeenCalledTimes(1)
+    const [stored] = await provider.listControllerProfiles()
+    const expected = {
+      ...profile,
+      updatedAt: stored.updatedAt,
+      inputs: [spare],
+      patternBindings: [profile.patternBindings[1]],
+      globalTransforms: base.globalTransforms,
+    }
+    expect(stored).toEqual(expected)
+    expect(() => assertValidControllerProfile(stored)).not.toThrow()
+    expect(store().profileSaveFailures).toEqual([])
+    await store().loadProfiles()
+    expect(store().profiles).toEqual([expected])
+  })
+
+  it('drops the retired input name and role on load and keeps them out of later writes', async () => {
     const base = defaultControllerProfile({ id: 'ctrl-1', now: 1 })
     const legacy = {
       ...base,
@@ -327,18 +372,18 @@ describe('controllerProfileStore', () => {
 
     await useControllerProfileStore.getState().loadProfiles()
     expect(useControllerProfileStore.getState().profiles[0].inputs[0]).not.toHaveProperty('role')
+    expect(useControllerProfileStore.getState().profiles[0].inputs[0]).not.toHaveProperty('name')
 
-    await useControllerProfileStore.getState().updateInput('ctrl-1', 'input0', { name: 'Renamed' })
+    await useControllerProfileStore.getState().updateInput('ctrl-1', 'input0', { invert: true })
 
     const stored = (await provider.listControllerProfiles())[0]
     expect(stored.inputs[0]).toEqual({
       id: 'input0',
-      name: 'Renamed',
       pin: 33,
       signal: 'analog',
       smoothing: 0.2,
       fallback: 0.5,
-      invert: false,
+      invert: true,
     })
   })
 
@@ -347,9 +392,8 @@ describe('controllerProfileStore', () => {
     setPersonalContentProvider(memoryProvider([profile]))
     await useControllerProfileStore.getState().loadProfiles()
     const store = () => useControllerProfileStore.getState()
-    await store().addInput('ctrl-1')
-    await store().addInput('ctrl-1')
-    await store().updateInput('ctrl-1', 'input1', { pin: 34 })
+    await store().addInput('ctrl-1', 33)
+    await store().addInput('ctrl-1', 34)
     const brightness = () => store().profiles[0].globalTransforms
       .find((transform) => transform.type === 'hardware-brightness')
 
@@ -374,9 +418,8 @@ describe('controllerProfileStore', () => {
     setPersonalContentProvider(memoryProvider([profile]))
     await useControllerProfileStore.getState().loadProfiles()
     const store = () => useControllerProfileStore.getState()
-    await store().addInput('ctrl-1')
-    await store().addInput('ctrl-1')
-    await store().updateInput('ctrl-1', 'input1', { pin: 34 })
+    await store().addInput('ctrl-1', 33)
+    await store().addInput('ctrl-1', 34)
     await store().addPatternBinding('ctrl-1', 'pat-other', 'input1')
     const untouched = store().profiles[0].patternBindings[0]
 
@@ -1749,7 +1792,7 @@ describe('failure clearing and baseline normalization (#810 review round 7)', ()
     // whole composite intent: replaying it piecemeal could destroy this edit.
     await useControllerProfileStore.getState().updateProfile('ctrl-1', {
       inputs: [{
-        id: 'input-new', name: 'New input', pin: 33, signal: 'analog',
+        id: 'input-new', pin: 33, signal: 'analog',
         smoothing: 0.2, fallback: 0.5, invert: false,
       }],
     })
@@ -1760,7 +1803,7 @@ describe('failure clearing and baseline normalization (#810 review round 7)', ()
   it('rollback restores normalized durable inputs, not raw provider records', async () => {
     const profile = defaultControllerProfile({ id: 'ctrl-1', name: 'Original', now: 1 })
     const legacyInputs = [{
-      id: 'pot0', name: 'Front pot', pin: 33, signal: 'analog',
+      id: 'pot0', pin: 33, signal: 'analog',
       smoothing: 0.2, fallback: 0.5, invert: false, role: 'retired-field',
     }] as unknown as ControllerProfile['inputs']
     const provider = memoryProvider([{ ...profile, inputs: legacyInputs }])
@@ -1870,7 +1913,7 @@ describe('write repair and composite retry atomicity (#810 review round 9)', () 
     const profile = {
       ...defaultControllerProfile({ id: 'ctrl-1', name: 'Original', now: 1 }),
       inputs: [{
-        id: 'pot0', name: 'Front pot', pin: 33, signal: 'analog' as const,
+        id: 'pot0', pin: 33, signal: 'analog' as const,
         smoothing: 0.2, fallback: 0.5, invert: false,
       }],
     }
@@ -1919,7 +1962,7 @@ describe('landed-write repair scope (#810 review round 10)', () => {
     const profile = {
       ...defaultControllerProfile({ id: 'ctrl-1', name: 'Original', now: 1 }),
       inputs: [{
-        id: 'pot0', name: 'Front pot', pin: 33, signal: 'analog' as const,
+        id: 'pot0', pin: 33, signal: 'analog' as const,
         smoothing: 0.2, fallback: 0.5, invert: false,
       }],
     }
@@ -2149,7 +2192,7 @@ it('refreshes hardware facts on existing equivalent profiles without merging aut
 describe('bindWrapperInput (#1278 S1)', () => {
   function seededProfile(): ControllerProfile {
     const profile = defaultControllerProfile({ id: 'ctrl-bind', now: 1 })
-    const knob = (id: string, pin: number) => ({ id, name: `Knob ${id}`, pin, signal: 'analog' as const, smoothing: 0.2, fallback: 0.5, invert: false })
+    const knob = (id: string, pin: number) => ({ id, pin, signal: 'analog' as const, smoothing: 0.2, fallback: 0.5, invert: false })
     return {
       ...profile,
       inputs: [knob('a', 36), knob('b', 39), knob('c', 34)],
@@ -2234,15 +2277,75 @@ describe('bindWrapperInput (#1278 S1)', () => {
     expect(await wrappers()).toContainEqual({ id: 'slow-mo', type: 'slow-mo', enabled: true })
   })
 
-  it('6: deleting the driving input leaves the Wrapper on with its slider, in one update', async () => {
-    const { store, wrappers, id, save, durable } = await start()
-    await store().bindWrapperInput(id, 'slow-mo', 'a')
+  it.each(['slow-mo', 'dreamy'] as const)('6: deleting the %s driver restores its slider in one update', async (type) => {
+    const seed = seededProfile()
+    const { store, id, save, durable } = await start(seed)
+    await store().bindWrapperInput(id, type, 'a')
+    const bound = await durable()
+    expect(bound).toEqual({
+      ...seed, updatedAt: bound.updatedAt,
+      globalTransforms: [...seed.globalTransforms, { id: type, type, enabled: true, inputId: 'a' }],
+    })
     save.mockClear()
     await store().removeInput(id, 'a')
     expect(save).toHaveBeenCalledTimes(1)
-    expect(await wrappers()).toContainEqual({ id: 'slow-mo', type: 'slow-mo', enabled: true })
-    expect((await durable()).inputs.map((input) => input.id)).toEqual(['b', 'c'])
-    expect((await durable()).patternBindings).toEqual([])
+    const stored = await durable()
+    expect(stored).toEqual({
+      ...seed, updatedAt: stored.updatedAt, inputs: seed.inputs.slice(1), patternBindings: [],
+      globalTransforms: [...seed.globalTransforms, { id: type, type, enabled: true }],
+    })
+    expect(store().profiles).toEqual([stored])
+  })
+
+  it.each([
+    { hardwareRevision: 3.5, pins: [33, 34, 35, 36, 39] },
+    { hardwareRevision: 3.4, pins: [33] },
+  ])('fills and reuses only the analog pins on board revision $hardwareRevision', async ({ hardwareRevision, pins }) => {
+    const original = defaultControllerProfile({ id: 'bench', now: 1 })
+    const seed = { ...original, board: { ...original.board, hardwareRevision } }
+    const { store, id, save, durable } = await start(seed)
+    const expected = { ...seed, inputs: [...seed.inputs] }
+    const compare = async () => {
+      const stored = await durable()
+      expect(stored).toEqual({ ...expected, updatedAt: stored.updatedAt })
+      expect(store().profiles).toEqual([stored])
+    }
+    const inputAt = (pin: number, index: number) =>
+      ({ id: `input${index}`, pin, signal: 'analog' as const, smoothing: 0.2, fallback: 0.5, invert: false })
+    for (const [i, pin] of pins.entries()) {
+      await store().addInput(id, pin)
+      expected.inputs.push(inputAt(pin, i))
+      await compare()
+    }
+    save.mockClear()
+    await store().addInput(id, 33)
+    await store().addInput(id, hardwareRevision < 3.5 ? 34 : 25)
+    expect(save).not.toHaveBeenCalled()
+    await compare()
+    await store().removeInput(id, `input${pins.length - 1}`)
+    expected.inputs.pop()
+    await compare()
+    await store().addInput(id, pins[pins.length - 1])
+    expected.inputs.push(inputAt(pins[pins.length - 1], pins.length - 1))
+    await compare()
+  })
+
+  it('moves an input to a free pin in one write without losing its Wrapper or Pattern bindings', async () => {
+    const { store, id, save, durable } = await start()
+    await store().bindWrapperInput(id, 'slow-mo', 'a')
+    const before = await durable()
+    save.mockClear()
+    await store().updateInput(id, 'a', { pin: 39 })
+    expect(save).not.toHaveBeenCalled()
+    expect(await durable()).toEqual(before)
+    await store().updateInput(id, 'a', { pin: 35 })
+    const after = await durable()
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(after).toEqual({
+      ...before, updatedAt: after.updatedAt,
+      inputs: [{ ...before.inputs[0], pin: 35 }, ...before.inputs.slice(1)],
+    })
+    expect(store().profiles).toEqual([after])
   })
 
   it('7 (B6): the setter stores exactly the pure binding, byte for byte after reload', async () => {

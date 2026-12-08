@@ -6,7 +6,6 @@ import { savedControllerWrapperOutcome, withPushRecord } from './controllerPushR
 import { describeProfileFreshness } from './controllerSavedPrograms'
 import {
   bindGlobalInputUse,
-  controllerProfileRecordIssues,
   globalInputUsesOverriddenBy,
   patternBindingOverridesHardwareBrightness,
   validateControllerProfile,
@@ -32,16 +31,15 @@ export function render(i) { hsv(t, 1, 1) }`
 const PIXELS = 8
 
 function input(id: string, overrides: Partial<ControllerInput> = {}): ControllerInput {
-  return { id, name: `Knob ${id}`, pin: 36, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: false, ...overrides }
+  return { id, pin: 36, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: false, ...overrides }
 }
 
-/** A, B and C are analog inputs; D is digital. Slow-mo and Dreamy are on and
- * unbound; Brightness is off. */
+/** A, B and C are analog inputs. Slow-mo and Dreamy are on and unbound. */
 function baseProfile(): ControllerProfile {
   const profile = defaultControllerProfile({ id: 'bench', now: 1 })
   profile.lastKnownPixelCount = PIXELS
   profile.inputs = [
-    input('a'), input('b', { pin: 39 }), input('c', { pin: 34 }), input('d', { pin: 4, signal: 'digital' }),
+    input('a'), input('b', { pin: 39 }), input('c', { pin: 34 }),
   ]
   profile.globalTransforms = [
     ...profile.globalTransforms.filter((transform) => transform.type !== 'power-cap'),
@@ -63,7 +61,7 @@ function deliver(profile: ControllerProfile, artifactId = 'pat-1') {
   return prepareControllerArtifactDelivery({ source, profile, artifactId, pixelCount: PIXELS, mapDim: 1 })
 }
 
-const recordIssues = (profile: ControllerProfile) => controllerProfileRecordIssues(validateControllerProfile(profile))
+const recordIssues = (profile: ControllerProfile) => validateControllerProfile(profile).errors
 
 describe('Wrapper input validation (V1, B5)', () => {
   it('accepts unbound Wrappers and each single binding', () => {
@@ -107,19 +105,6 @@ describe('Wrapper input validation (V1, B5)', () => {
     expect(deliver(profile).source).toBe(deliver(sliders).source)
   })
 
-  it('D3: a digital input on a Wrapper is a storable configuration issue, and the Wrapper keeps its slider', () => {
-    const profile = bound(baseProfile(), 'slow-mo', 'd')
-    expect(recordIssues(profile)).toEqual([])
-    expect(validateControllerProfile(profile).errors).toEqual([
-      expect.objectContaining({ path: 'inputs.d.signal', kind: 'configuration', message: expect.stringContaining('Slow-mo') }),
-    ])
-    expect(wrapperInputsFor(profile, 'pat-1')).toEqual({})
-    const unbound = deliver(baseProfile())
-    const delivered = deliver(profile)
-    expect(delivered.source).toBe(unbound.source)
-    expect(delivered.profileSignature).toBe(unbound.profileSignature)
-    expect(delivered.wrapperOutcome).toEqual(unbound.wrapperOutcome)
-  })
 })
 
 describe('Binding one to one (B5, B6)', () => {
@@ -189,7 +174,7 @@ describe('Wrapper input delivery (B1, B4, R2, G2)', () => {
       expect(delivery.bundled!.metadata.controls.map((entry) => entry.exportName)).not.toContain(control)
       expect(delivery.bundled!.metadata.controls.map((entry) => entry.exportName)).toContain(other)
       expect(delivery.source).toContain('analogRead(36)')
-      expect(delivery.wrapperOutcome).toEqual({ applied: ['slow-mo', 'dreamy'], skipped: {}, inputs: { [type]: { inputId: 'a', name: 'Knob a' } } })
+      expect(delivery.wrapperOutcome).toEqual({ applied: ['slow-mo', 'dreamy'], skipped: {}, inputs: { [type]: { inputId: 'a', name: 'IO36' } } })
     }
     // B4: the opted-out Pattern saves exactly its unbound bytes.
     const optedOut = deliver(profile, 'pat-own')
@@ -245,8 +230,8 @@ describe('Wrapper input delivery (B1, B4, R2, G2)', () => {
     const reopened = (await storage.getPushRecords()).ctrl['pat-1']
     expect(reopened).toEqual(record)
     expect(savedControllerWrapperOutcome(reopened, 'PROGRAM')?.inputs).toEqual({
-      'slow-mo': { inputId: 'a', name: 'Knob a' },
-      dreamy: { inputId: 'b', name: 'Knob b' },
+      'slow-mo': { inputId: 'a', name: 'IO36' },
+      dreamy: { inputId: 'b', name: 'IO39' },
     })
     expect(savedControllerWrapperOutcome(reopened, 'OTHER')).toBeUndefined()
     expect(describeProfileFreshness(reopened, delivery.profileSignature)).toBe('current')
@@ -291,8 +276,10 @@ describe('Wrapper input signatures (B7, G1)', () => {
     expect(controllerProfileReconciliationSignature(baseProfile()))
       .toBe('{"patternBindings":[],"wrappers":["slow-mo","dreamy"],"pixelCount":8}')
     const saved = deliver(bound(baseProfile(), 'dreamy', 'b')).profileSignature
-    expect(readStoredArtifactSignature(saved)).toEqual({ kind: 'recognized', normalized: saved, appliedWrappers: ['slow-mo', 'dreamy'] })
     const parsed = JSON.parse(saved)
+    expect(readStoredArtifactSignature(saved)).toEqual({
+      kind: 'recognized', normalized: saved, appliedWrappers: ['slow-mo', 'dreamy'], wrapperInputs: parsed.wrapperInputs,
+    })
     for (const broken of [
       { ...parsed, wrapperInputs: [] },
       { ...parsed, wrapperInputs: [{ ...parsed.wrapperInputs[0], name: 'x' }] },

@@ -6,7 +6,6 @@ import {
   type ControllerInputUse,
 } from './controllerInputUses'
 import {
-  controllerProfileRecordIssues,
   validateControllerProfile,
   type ControllerProfile,
   type GlobalTransform,
@@ -38,7 +37,7 @@ function profileWith(changes: Partial<ControllerProfile> = {}): ControllerProfil
     name: 'Burner bag',
     board: { kind: 'pixelblaze-v3-standard', hardwareRevision: 3.5 },
     inputs: [
-      { id: 'pot0', name: 'Front pot', pin: 33, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: true },
+      { id: 'pot0', pin: 33, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: true },
     ],
     globalTransforms: [brightnessTransform(), powerCap],
     patternBindings: [],
@@ -49,10 +48,6 @@ function profileWith(changes: Partial<ControllerProfile> = {}): ControllerProfil
 
 function useKinds(uses: ControllerInputUse[]): string[] {
   return uses.map((use) => use.kind)
-}
-
-function issueKey(issue: { path: string; message: string }): string {
-  return `${issue.path}: ${issue.message}`
 }
 
 /** Apply an offered correction exactly as the input card does. */
@@ -119,7 +114,6 @@ describe('describeControllerInputUses', () => {
     } as ControllerProfile['inputs'][number] & { role: string }
     const assignedInput = {
       id: 'pot1',
-      name: 'Rear pot',
       pin: 34,
       signal: 'analog' as const,
       role: 'next-pattern',
@@ -236,7 +230,7 @@ describe('describeControllerInputUses', () => {
     const profile = profileWith({
       inputs: [
         ...profileWith().inputs,
-        { id: 'pot1', name: 'Spare pot', pin: 34, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: false },
+        { id: 'pot1', pin: 34, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: false },
       ],
     })
 
@@ -246,135 +240,40 @@ describe('describeControllerInputUses', () => {
     expect(useKinds(view.inputs[1].uses)).toEqual(['none'])
   })
 
-  it('marks brightness on a digital input as blocked and offers the correction on that input', () => {
-    const profile = profileWith({
-      inputs: [
-        { id: 'pot0', name: 'Panel button', pin: 33, signal: 'digital', smoothing: 0, fallback: 0, invert: false },
-      ],
-    })
-
-    const view = describeControllerInputUses(profile)
-    const [input] = view.inputs
+  it('shows a stored digital input as a record issue with no one-click correction', () => {
+    const profile = profileWith()
+    const invalid = { ...profile, inputs: [{ ...profile.inputs[0], signal: 'digital' }] } as unknown as ControllerProfile
+    const [input] = describeControllerInputUses(invalid).inputs
 
     expect(input.state).toBe('error')
     expect(input.uses[0]).toMatchObject({ kind: 'brightness', state: 'blocked' })
     expect(input.issues).toEqual([
-      {
-        path: 'inputs.pot0.signal',
-        // Storable: the user has to be able to save this state to reach and fix it.
-        kind: 'configuration',
-        message:
-          'Input "pot0" drives hardware brightness, which needs an analog signal. A digital input emits nothing.',
-        correction: { label: 'Switch this input to analog', change: { signal: 'analog' } },
-      },
+      { path: 'inputs.pot0.signal', message: 'Input "pot0" must use an analog signal.', correction: null },
     ])
-    expect(view.profileIssues).toEqual([])
   })
 
-  it('offers a free analog pin when an analog input sits on a pin the board cannot read', () => {
-    const profile = profileWith({
-      inputs: [
-        { id: 'pot0', name: 'Front pot', pin: 33, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: false },
-        { id: 'pot1', name: 'Rear pot', pin: 25, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: false },
-      ],
+  it('preserves a valid free-pin correction for an analog input on an incapable pin', () => {
+    const base = profileWith()
+    const profile = profileWith({ inputs: [base.inputs[0], { ...base.inputs[0], id: 'pot1', pin: 25 }] })
+    const [issue] = describeControllerInputUses(profile).inputs[1].issues
+    expect(issue).toEqual({
+      path: 'inputs.pot1.pin',
+      message: 'Input "pot1" uses IO25 for analog input, but pixelblaze-v3-standard analog inputs are IO33, IO34, IO35, IO36, IO39.',
+      correction: { label: 'Move to IO34', change: { pin: 34 } },
     })
-
-    const view = describeControllerInputUses(profile)
-
-    expect(view.inputs[1].issues).toEqual([
-      {
-        path: 'inputs.pot1.pin',
-        message:
-          'Input "pot1" uses IO25 for analog input, but pixelblaze-v3-standard analog inputs are IO33, IO34, IO35, IO36, IO39.',
-        correction: { label: 'Move to IO34', change: { pin: 34 } },
-      },
-    ])
-    expect(view.inputs[1].state).toBe('error')
+    expect(validateControllerProfile(applyCorrection(profile, 'pot1', issue.correction!))).toEqual({ ok: true, errors: [] })
   })
 
-  it('moves the input to an analog pin when analog alone would not repair it', () => {
-    // IO25 cannot be read as analog on any v3 board, so switching the signal
-    // without also moving the pin trades one error for another and the write is
-    // rejected outright (#772).
-    const profile = profileWith({
-      inputs: [
-        { id: 'pot0', name: 'Panel button', pin: 25, signal: 'digital', smoothing: 0, fallback: 0, invert: false },
-      ],
-    })
-
-    const [input] = describeControllerInputUses(profile).inputs
-
-    expect(input.issues[0].correction).toEqual({
-      label: 'Switch to analog on IO33',
-      change: { signal: 'analog', pin: 33 },
-    })
-  })
-
-  it('offers no one-click repair when the board has no analog pin left to take', () => {
-    const profile = profileWith({
-      board: { kind: 'pixelblaze-v3-standard', hardwareRevision: 3.4 },
-      inputs: [
-        { id: 'pot0', name: 'Panel button', pin: 25, signal: 'digital', smoothing: 0, fallback: 0, invert: false },
-        { id: 'pot1', name: 'Front pot', pin: 33, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: false },
-      ],
-    })
-
-    const [button] = describeControllerInputUses(profile).inputs
-
-    // Pre-3.5 boards read only IO33, and the other input already holds it.
-    expect(button.issues[0]).toMatchObject({ path: 'inputs.pot0.signal', correction: null })
-    expect(button.issues[0].message).toContain('needs an analog signal')
-  })
-
-  it('never offers a correction that leaves the profile unwritable', () => {
-    const brokenProfiles = [
-      // Brightness on a digital input that is also on a pin the board cannot read.
-      profileWith({
-        inputs: [
-          { id: 'pot0', name: 'Panel button', pin: 25, signal: 'digital', smoothing: 0, fallback: 0, invert: false },
-        ],
-      }),
-      // Brightness on a digital input whose pin is already analog-capable.
-      profileWith({
-        inputs: [
-          { id: 'pot0', name: 'Panel button', pin: 33, signal: 'digital', smoothing: 0, fallback: 0, invert: false },
-        ],
-      }),
-      // An analog input on a pin the board cannot read.
-      profileWith({
-        globalTransforms: [brightnessTransform({ enabled: false, inputId: '' }), powerCap],
-        inputs: [
-          { id: 'pot0', name: 'Rear pot', pin: 26, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: false },
-        ],
-      }),
-      // Both at once, on a board with a single analog pin.
-      profileWith({
+  it('offers no one-click pin correction for a shared pin or an exhausted board', () => {
+    const base = profileWith()
+    for (const pin of [33, 25]) {
+      const profile = profileWith({
         board: { kind: 'pixelblaze-v3-standard', hardwareRevision: 3.4 },
-        inputs: [
-          { id: 'pot0', name: 'Panel button', pin: 25, signal: 'digital', smoothing: 0, fallback: 0, invert: false },
-          { id: 'pot1', name: 'Rear pot', pin: 34, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: false },
-        ],
-      }),
-    ]
-
-    for (const profile of brokenProfiles) {
-      const before = new Set(validateControllerProfile(profile).errors.map(issueKey))
-      for (const input of describeControllerInputUses(profile).inputs) {
-        for (const issue of input.issues) {
-          if (!issue.correction) continue
-          const after = validateControllerProfile(
-            applyCorrection(profile, input.inputId, issue.correction),
-          )
-          // The persistence gate blocks record issues, so a correction that
-          // introduces one is a repair the user can never apply: it is written
-          // optimistically, refused, and rolled back to where it started.
-          expect(controllerProfileRecordIssues(after)
-            .map(issueKey)
-            .filter((key) => !before.has(key))).toEqual([])
-          // And it has to actually clear what it was offered against.
-          expect(after.errors.map((error) => error.path)).not.toContain(issue.path)
-        }
-      }
+        inputs: [base.inputs[0], { ...base.inputs[0], id: 'pot1', pin }],
+      })
+      expect(describeControllerInputUses(profile).inputs[1].issues).toEqual([
+        expect.objectContaining({ path: 'inputs.pot1.pin', correction: null }),
+      ])
     }
   })
 

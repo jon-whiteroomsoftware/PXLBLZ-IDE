@@ -1,5 +1,7 @@
 import {
   analogPinsForBoard,
+  availableAnalogPins,
+  controllerInputPinLabel,
   validateControllerProfile,
   type ControllerInput,
   type ControllerProfile,
@@ -153,7 +155,7 @@ export function describeControllerInputUses(
 
     return {
       inputId: input.id,
-      pin: `IO${input.pin}`,
+      pin: controllerInputPinLabel(input.pin),
       physical: describePhysicalInput(input),
       brightnessAssigned,
       uses,
@@ -225,32 +227,10 @@ function correctionFor(
   inputId: string,
 ): ControllerInputCorrection | null {
   const input = profile.inputs.find((candidate) => candidate.id === inputId)
-  if (!input) return null
-
-  if (path === `inputs.${inputId}.signal`) {
-    if (analogPinsForBoard(profile.board).includes(input.pin)) {
-      return { label: 'Switch this input to analog', change: { signal: 'analog' } }
-    }
-    // The pin cannot be read as analog either, so the signal alone is not a
-    // repair. Move the input in the same change and say so on the button.
-    const pin = firstFreeAnalogPin(profile, inputId)
-    return pin == null ? null : { label: `Switch to analog on IO${pin}`, change: { signal: 'analog', pin } }
-  }
-  if (path === `inputs.${inputId}.pin`) {
-    const pin = firstFreeAnalogPin(profile, inputId)
-    return pin == null ? null : { label: `Move to IO${pin}`, change: { pin } }
-  }
-  return null
-}
-
-/** An analog pin this board can read that no other input already holds. Taking
- * an occupied pin would silently put two inputs on one wire, so a board with
- * nothing free reports none and the caller offers no repair. */
-function firstFreeAnalogPin(profile: ControllerProfile, inputId: string): number | null {
-  const taken = new Set(
-    profile.inputs.filter((input) => input.id !== inputId).map((input) => input.pin),
-  )
-  return analogPinsForBoard(profile.board).find((pin) => !taken.has(pin)) ?? null
+  if (!input || input.signal !== 'analog' || path !== `inputs.${inputId}.pin`
+    || analogPinsForBoard(profile.board).includes(input.pin)) return null
+  const [pin] = availableAnalogPins(profile, inputId)
+  return pin === undefined ? null : { label: `Move to ${controllerInputPinLabel(pin)}`, change: { pin } }
 }
 
 function patternLabel(patternId: string, names: Record<string, string> | undefined): string {

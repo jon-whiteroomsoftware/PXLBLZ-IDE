@@ -6,10 +6,12 @@
 import type { BindingStore } from './controllerBinding'
 import {
   CONTROLLER_WRAPPER_TYPES,
+  controllerInputPinLabel,
   type ControllerInput,
   type ControllerWrapperOutcome,
   type ControllerWrapperType,
 } from './controllerProfile'
+import { readStoredArtifactSignature, type StoredArtifactSignatureRead } from './controllerProfilePassRecipe'
 import { savedControllerWrapperOutcome, type ControllerPushRecords } from './controllerPushRecord'
 import { controllerSliderValue } from './controllerPanelView'
 import { PATTERN_WRAPPER_CONTROLS } from './slowMo'
@@ -44,6 +46,8 @@ export interface ControllerPanelWrapperEvidence {
   sourceKind: ControllerPanelWrapperSource
   /** The confirmed outcome for exactly this program ID; absent when unknown. */
   outcome?: ControllerWrapperOutcome
+  /** Physical pins in that program's saved artifact, even if its input moved. */
+  wrapperInputs?: Extract<StoredArtifactSignatureRead, { kind: 'recognized' }>['wrapperInputs']
 }
 
 /** Resolve the active program's binding and confirmed Wrapper outcome. `bindings`
@@ -60,11 +64,14 @@ export function resolveControllerPanelWrapperEvidence(input: {
     .find(([, programId]) => programId === activeProgramId)?.[0]
   if (!bindingKey) return { sourceKind: 'unknown' }
   if (bindingKey.startsWith('show:')) return { sourceKind: 'show' }
-  const outcome = savedControllerWrapperOutcome(
-    input.pushRecords?.[controllerId]?.[bindingKey],
-    activeProgramId,
-  )
-  return outcome ? { sourceKind: 'pattern', outcome } : { sourceKind: 'pattern' }
+  const record = input.pushRecords?.[controllerId]?.[bindingKey]
+  const outcome = savedControllerWrapperOutcome(record, activeProgramId)
+  if (!outcome) return { sourceKind: 'pattern' }
+  const signature = outcome.inputs && record?.profileSignature
+    ? readStoredArtifactSignature(record.profileSignature)
+    : undefined
+  const wrapperInputs = signature?.kind === 'recognized' ? signature.wrapperInputs : undefined
+  return { sourceKind: 'pattern', outcome, ...(wrapperInputs ? { wrapperInputs } : {}) }
 }
 
 /** "Slow-mo and Dreamy are off for Shows.", naming only the Wrappers that are on. */
@@ -92,8 +99,8 @@ function wrapperRowValue(raw: unknown): number | null {
 export function deriveControllerPanelWrappers(input: {
   reported: Readonly<Record<string, unknown>>
   evidence: ControllerPanelWrapperEvidence
-  /** Names in the current profile, matched to saved evidence by input ID. */
-  inputs?: readonly Pick<ControllerInput, 'id' | 'name'>[]
+  /** Current input pins, matched by ID when no saved pin is available. */
+  inputs?: readonly Pick<ControllerInput, 'id' | 'pin'>[]
   /** Wrappers on in the Controller's profile, ignoring the Show exception. */
   enabled: readonly ControllerWrapperType[]
 }): { group: ControllerPanelWrapperGroup; ownReported: Record<string, number> } {
@@ -127,7 +134,11 @@ export function deriveControllerPanelWrappers(input: {
     const row = { type, label: CONTROLLER_PANEL_WRAPPER_LABELS[type], exportName }
     const bound = outcome?.inputs?.[type]
     if (!bound) return { ...row, value: wrapperRowValue(reported[exportName]) }
-    const name = input.inputs?.find(({ id }) => id === bound.inputId)?.name ?? bound.name
+    const savedPin = evidence.wrapperInputs?.find((candidate) => candidate.type === type)?.pin
+    const currentPin = input.inputs?.find(({ id }) => id === bound.inputId)?.pin
+    const name = savedPin !== undefined
+      ? controllerInputPinLabel(savedPin)
+      : currentPin !== undefined ? controllerInputPinLabel(currentPin) : '—'
     return { ...row, input: { name } }
   })
   return {

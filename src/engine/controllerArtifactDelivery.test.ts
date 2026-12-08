@@ -9,7 +9,6 @@ function hardwareBrightnessProfile() {
   const profile = defaultControllerProfile({ id: 'bench', now: 1 })
   profile.inputs = [{
     id: 'brightness-pot',
-    name: 'Brightness pot',
     pin: 36,
     signal: 'analog',
     smoothing: 1,

@@ -9,9 +9,10 @@ import { controlIcon, inlineIcon } from '@/components/iconScale'
 import { Button } from '@/components/ui/button'
 import {
   CONTROLLER_WRAPPER_TYPES,
+  availableAnalogPins,
+  controllerInputPinLabel,
   type ControllerBindingTarget,
   type ControllerInput,
-  type ControllerInputSignal,
   type ControllerProfile,
   type ControllerWrapperType,
   type GlobalInputUse,
@@ -53,10 +54,7 @@ import { DeckSlider } from './DeckSlider'
 import { controllerForProfile } from '@/engine/controllerProfileConnection'
 import { selectTransformArtifactInspection } from '@/engine/transformInspection'
 import { useControllerStore, type ControllerEntry } from '@/store/controllerStore'
-import {
-  CONTROLLER_INPUT_SIGNALS,
-  useControllerProfileStore,
-} from '@/store/controllerProfileStore'
+import { useControllerProfileStore } from '@/store/controllerProfileStore'
 import { usePatternStore } from '@/store/patternStore'
 import { useControllerPanelStore } from '@/store/controllerPanelStore'
 import {
@@ -470,8 +468,7 @@ function TimingWrapperRow({ profile, type, source, skipped, onToggle, onBind }: 
           <>
             {source?.input.signal === 'analog' ? (
               <>
-                <span>IO{source.input.pin}</span>
-                <span className="[overflow-wrap:anywhere]">{source.input.name}</span>
+                <span>{controllerInputPinLabel(source.input.pin)}</span>
                 <span className="[overflow-wrap:anywhere]">{source.scope}</span>
               </>
             ) : (
@@ -1347,13 +1344,10 @@ function InputCard({
   const wrapperPickerTrigger = useRef<HTMLButtonElement>(null)
   const patternUseTrigger = useRef<HTMLButtonElement>(null)
   const [editingBindingId, setEditingBindingId] = useState<string | null>(null)
-  const pinOptions: SelectOption<number>[] = [0, 25, 26, 33, 34, 35, 36, 39].map((pin) => ({
+  const inputLabel = presentation.pin
+  const pinOptions: SelectOption<number>[] = availableAnalogPins(profile, input.id).map((pin) => ({
     value: pin,
-    label: `IO${pin}`,
-  }))
-  const signalOptions: SelectOption<ControllerInputSignal>[] = CONTROLLER_INPUT_SIGNALS.map((signal) => ({
-    value: signal,
-    label: signal,
+    label: controllerInputPinLabel(pin),
   }))
   const pinTone = presentation.state === 'error'
     ? 'text-red-400'
@@ -1365,9 +1359,7 @@ function InputCard({
     : presentation.uses
   const canAssignWrapper = !presentation.brightnessAssigned && !timingUse
   if (wrapperPickerOpen && !canAssignWrapper) setWrapperPickerOpen(false)
-  const wrapperOptions: readonly GlobalInputUse[] = input.signal === 'analog'
-    ? ['hardware-brightness', ...CONTROLLER_WRAPPER_TYPES]
-    : ['hardware-brightness']
+  const wrapperOptions: readonly GlobalInputUse[] = ['hardware-brightness', ...CONTROLLER_WRAPPER_TYPES]
 
   return (
     <article
@@ -1375,19 +1367,11 @@ function InputCard({
       style={{ '--gut': traceGutter } as React.CSSProperties}
     >
       <div className="grid items-start gap-x-4 [grid-template-columns:var(--gut)_minmax(0,1fr)] md:[grid-template-columns:var(--gut)_minmax(0,1fr)_auto]">
-        <div className={`whitespace-nowrap pt-2 font-mono text-[13px] font-medium tracking-tight ${pinTone}`}>
-          {presentation.pin}
-        </div>
+        <h3 className={`whitespace-nowrap pt-2 font-mono text-[13px] font-medium tracking-tight ${pinTone}`}>
+          {inputLabel}
+        </h3>
         <div className="min-w-0">
-          <div className="max-w-[22ch]">
-            <TextField
-              ariaLabel={`${input.name} input name`}
-              value={input.name}
-              onChange={(name) => onUpdateInput({ name })}
-              inputClassName="w-full min-w-0 rounded-none border-0 border-b border-transparent bg-transparent px-0 py-0.5 text-base font-medium tracking-tight text-zinc-100 outline-none hover:border-zinc-800 focus:border-live"
-            />
-          </div>
-          <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2.5 font-mono text-[11.5px] text-zinc-500">
+          <div className="flex flex-wrap items-baseline gap-x-2.5 pt-2 font-mono text-[11.5px] text-zinc-500">
             {presentation.physical.map((fact, index) => (
               <span key={fact} className="flex items-baseline gap-2.5">
                 {index > 0 && <span className="text-zinc-700">·</span>}
@@ -1399,10 +1383,10 @@ function InputCard({
         <div className="col-start-2 flex items-center gap-2 pt-2 md:col-start-auto md:pt-1">
           <SmallButton
             label={adjusting ? 'Done' : 'Adjust'}
-            ariaLabel={adjusting ? `Done adjusting ${input.name}` : `Adjust ${input.name}`}
+            ariaLabel={adjusting ? `Done adjusting ${inputLabel}` : `Adjust ${inputLabel}`}
             onClick={() => setAdjusting((open) => !open)}
           />
-          <SmallButton label="Remove" ariaLabel={`Remove ${input.name}`} danger onClick={onRemoveInput} />
+          <SmallButton label="Remove" ariaLabel={`Remove ${inputLabel}`} danger onClick={onRemoveInput} />
         </div>
       </div>
 
@@ -1412,23 +1396,15 @@ function InputCard({
           <div className="mt-4 flex flex-wrap items-end gap-x-7 gap-y-4 border-t border-zinc-800/70 pt-3.5">
             <RuleField label="Pin" className="flex-[0_1_5.5rem]">
               <SelectField
-                ariaLabel={`${input.name} pin`}
+                ariaLabel={`${inputLabel} pin`}
                 value={input.pin}
                 options={pinOptions}
                 onChange={(pin) => onUpdateInput({ pin })}
               />
             </RuleField>
-            <RuleField label="Signal" className="flex-[0_1_6.5rem]">
-              <SelectField
-                ariaLabel={`${input.name} signal`}
-                value={input.signal}
-                options={signalOptions}
-                onChange={(signal) => onUpdateInput({ signal })}
-              />
-            </RuleField>
             <RuleField label="Smoothing" className="flex-[0_1_6.5rem]">
               <PercentageField
-                ariaLabel={`${input.name} smoothing`}
+                ariaLabel={`${inputLabel} smoothing`}
                 min={0}
                 max={1}
                 step={0.01}
@@ -1438,7 +1414,7 @@ function InputCard({
             </RuleField>
             <RuleField label="Fallback" className="flex-[0_1_6.5rem]">
               <PercentageField
-                ariaLabel={`${input.name} fallback`}
+                ariaLabel={`${inputLabel} fallback`}
                 min={0}
                 max={1}
                 step={0.01}
@@ -1454,7 +1430,7 @@ function InputCard({
               >
                 <input
                   type="checkbox"
-                  aria-label={`${input.name} invert`}
+                  aria-label={`${inputLabel} invert`}
                   checked={input.invert}
                   onChange={(event) => onUpdateInput({ invert: event.target.checked })}
                   className="accent-live"
@@ -1473,7 +1449,7 @@ function InputCard({
             use={use}
             index={index}
             count={uses.length}
-            inputName={input.name}
+            inputName={inputLabel}
             inputState={presentation.state}
             profile={profile}
             patternOptions={patternOptions}
@@ -1515,7 +1491,7 @@ function InputCard({
             <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
               <RuleField label="Pattern" className="flex-[1_1_14rem]">
                 <select
-                  aria-label={`Pattern for ${input.name}`}
+                  aria-label={`Pattern for ${inputLabel}`}
                   defaultValue=""
                   disabled={!online || patternOptions.length === 0}
                   onClick={stopFieldPropagation}
@@ -1543,7 +1519,7 @@ function InputCard({
               </RuleField>
               <SmallButton
                 label="Cancel"
-                ariaLabel={`Cancel new use for ${input.name}`}
+                ariaLabel={`Cancel new use for ${inputLabel}`}
                 onClick={() => setDraftOpen(false)}
               />
             </div>
@@ -1555,7 +1531,7 @@ function InputCard({
               {canAssignWrapper && (
                 <SmallButton
                   label="Use for a Wrapper"
-                  ariaLabel={`Use ${input.name} for a Wrapper`}
+                  ariaLabel={`Use ${inputLabel} for a Wrapper`}
                   icon={<Plus {...controlIcon} aria-hidden />}
                   buttonRef={wrapperPickerTrigger}
                   expanded={wrapperPickerOpen}
@@ -1565,7 +1541,7 @@ function InputCard({
               {canAssignWrapper && wrapperPickerOpen && (
                 <div
                   role="group"
-                  aria-label={`Wrapper for ${input.name}`}
+                  aria-label={`Wrapper for ${inputLabel}`}
                   className="flex flex-wrap items-center gap-2"
                 >
                   {wrapperOptions.map((wrapper) => (
@@ -1583,7 +1559,7 @@ function InputCard({
               )}
               <SmallButton
                 label="Use for one Pattern"
-                ariaLabel={`Use ${input.name} for one Pattern`}
+                ariaLabel={`Use ${inputLabel} for one Pattern`}
                 icon={<Plus {...controlIcon} aria-hidden />}
                 buttonRef={patternUseTrigger}
                 onClick={() => {
@@ -1821,6 +1797,7 @@ export function ControllerProfilePage({ profileId }: { profileId: string }) {
   })
 
   const usesView = describeControllerInputUses(profile, { patternNames })
+  const [freePin] = availableAnalogPins(profile)
   const presentationById = new Map(usesView.inputs.map((entry) => [entry.inputId, entry]))
   const brightness = brightnessRowInput(profile)
   const timingRows = CONTROLLER_WRAPPER_TYPES.map((type) => ({ type, source: wrapperRowSource(profile, type, patternNames) }))
@@ -1898,7 +1875,7 @@ export function ControllerProfilePage({ profileId }: { profileId: string }) {
         {brightness && (
           <WrapperRow
             name="Brightness"
-            source={<><span>IO{brightness.pin}</span><span className="[overflow-wrap:anywhere]">{brightness.name}</span></>}
+            source={<span>{controllerInputPinLabel(brightness.pin)}</span>}
             action={<SmallButton label="Unbind" ariaLabel="Unbind Brightness" onClick={() => bind('hardware-brightness', null)} />}
           />
         )}
@@ -1911,7 +1888,8 @@ export function ControllerProfilePage({ profileId }: { profileId: string }) {
             label="Add input"
             title="Add hardware input"
             icon={<Plus {...controlIcon} aria-hidden />}
-            onClick={() => void addInput(profile.id)}
+            disabled={freePin === undefined}
+            onClick={() => { if (freePin !== undefined) void addInput(profile.id, freePin) }}
           />
         }
       >

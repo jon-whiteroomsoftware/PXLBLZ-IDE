@@ -15,7 +15,6 @@ import {
   resetPersonalContentProvider,
   setPersonalContentProvider,
 } from '@/engine/personalContentProvider'
-import { assertValidControllerProfile } from '@/cloudflare/controllerProfiles'
 import type { MapRecord, PatternRecord } from '@/engine/personalContentRecords'
 import type { RecoveredSavedProgram } from '@/engine/controllerSavedProgramRead'
 import type { BindingStore } from '@/engine/controllerBinding'
@@ -1247,7 +1246,6 @@ describe('ControllerProfilePage', () => {
         ...profile,
         inputs: [{
           id: 'brightness-pot',
-          name: 'Brightness knob',
           pin: 33,
           signal: 'analog',
           smoothing: 0.2,
@@ -1311,7 +1309,6 @@ describe('ControllerProfilePage', () => {
         ...profile,
         inputs: [{
           id: 'brightness-pot',
-          name: 'Brightness knob',
           pin: 33,
           signal: 'analog',
           smoothing: 0.2,
@@ -1328,11 +1325,11 @@ describe('ControllerProfilePage', () => {
     expect(screen.getByText('analog')).toBeInTheDocument()
     expect(screen.getByText('smooth 20%')).toBeInTheDocument()
     expect(screen.getByText('fallback 50%')).toBeInTheDocument()
-    expect(screen.queryByRole('checkbox', { name: 'Brightness knob invert' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'IO33 invert' })).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Adjust Brightness knob' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Adjust IO33' }))
 
-    const invert = screen.getByRole('checkbox', { name: 'Brightness knob invert' })
+    const invert = screen.getByRole('checkbox', { name: 'IO33 invert' })
     expect(invert).not.toBeChecked()
     fireEvent.click(invert)
 
@@ -1348,7 +1345,6 @@ describe('ControllerProfilePage', () => {
       ...base,
       inputs: [{
         id: 'green-pot',
-        name: 'Green pot',
         pin: 36,
         signal: 'analog' as const,
         smoothing: 0.2,
@@ -1416,12 +1412,12 @@ describe('ControllerProfilePage', () => {
     expect(screen.getByRole('button', { name: 'Unbind Brightness' })).toBeInTheDocument()
     expect(screen.getByText('every Pattern')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Use Green pot for one Pattern' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use IO36 for one Pattern' }))
     expect(useControllerProfileStore.getState().profiles[0].patternBindings).toEqual([])
     expect(scheduleReconciliation).not.toHaveBeenCalled()
 
-    const pattern = await screen.findByRole('combobox', { name: 'Pattern for Green pot' })
-    expect(screen.getByRole('button', { name: 'Cancel new use for Green pot' })).toBeInTheDocument()
+    const pattern = await screen.findByRole('combobox', { name: 'Pattern for IO36' })
+    expect(screen.getByRole('button', { name: 'Cancel new use for IO36' })).toBeInTheDocument()
     expect(pattern).toHaveTextContent('Line Dancer')
     expect(pattern).not.toHaveTextContent('Foreign pattern')
     expect(pattern).not.toHaveTextContent('DEV_MISSING')
@@ -1442,7 +1438,7 @@ describe('ControllerProfilePage', () => {
     expect(screen.getByText('sliderSpeed')).toBeInTheDocument()
     expect(screen.queryByText('Brightness override')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Line Dancer use of Green pot' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Line Dancer use of IO36' }))
     expect(screen.getByRole('combobox', { name: 'Binding Pattern' })).toHaveTextContent('Line Dancer')
   })
 
@@ -1453,7 +1449,6 @@ describe('ControllerProfilePage', () => {
         ...base,
         inputs: [{
           id: 'green-pot',
-          name: 'Green pot',
           pin: 36,
           signal: 'analog',
           smoothing: 0.2,
@@ -1484,7 +1479,7 @@ describe('ControllerProfilePage', () => {
 
     const issue = screen.getByText(/assignment min must be less than max/)
     expect(issue.closest('article')).toContainElement(screen.getByText('Line Dancer'))
-    fireEvent.click(screen.getByRole('button', { name: 'Fix Line Dancer use of Green pot' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Fix Line Dancer use of IO36' }))
     expect(screen.getByRole('textbox', { name: 'Binding minimum' })).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Binding maximum' })).toBeInTheDocument()
   })
@@ -1521,7 +1516,6 @@ describe('ControllerProfilePage', () => {
         ...profile,
         inputs: [{
           id: 'pot0',
-          name: 'Front pot',
           pin: 33,
           signal: 'analog',
           smoothing: 0.2,
@@ -1532,9 +1526,9 @@ describe('ControllerProfilePage', () => {
     })
 
     render(<ControllerProfilePage profileId="ctrl-1" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Adjust Front pot' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Adjust IO33' }))
 
-    expect(screen.queryByRole('combobox', { name: 'Front pot role' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'IO33 role' })).not.toBeInTheDocument()
     expect(screen.queryByText('Role')).not.toBeInTheDocument()
   })
 
@@ -1545,7 +1539,6 @@ describe('ControllerProfilePage', () => {
         ...profile,
         inputs: [{
           id: 'pot0',
-          name: 'Front pot',
           pin: 33,
           signal: 'analog',
           smoothing: 0.2,
@@ -1561,10 +1554,10 @@ describe('ControllerProfilePage', () => {
     expect(screen.getByText('no Pattern reads it yet')).toBeInTheDocument()
 
     const wrappers = within(screen.getByRole('heading', { name: 'Wrappers' }).closest('section')!)
-    const trigger = screen.getByRole('button', { name: 'Use Front pot for a Wrapper' })
+    const trigger = screen.getByRole('button', { name: 'Use IO33 for a Wrapper' })
     expect(wrappers.queryByText('Brightness')).not.toBeInTheDocument()
     fireEvent.click(trigger)
-    const picker = screen.getByRole('group', { name: 'Wrapper for Front pot' })
+    const picker = screen.getByRole('group', { name: 'Wrapper for IO33' })
     expect(within(picker).getAllByRole('button').map((button) => button.textContent))
       .toEqual(['Brightness', 'Slow-mo', 'Dreamy', 'Cancel'])
     fireEvent.click(within(picker).getByRole('button', { name: 'Cancel' }))
@@ -1581,7 +1574,6 @@ describe('ControllerProfilePage', () => {
     })
     expect(wrappers.getByText('Brightness')).toBeInTheDocument()
     expect(wrappers.getByText('IO33')).toBeInTheDocument()
-    expect(wrappers.getByText('Front pot')).toBeInTheDocument()
     expect(wrappers.getAllByRole('switch').map((control) => control.getAttribute('aria-label')))
       .toEqual(['Slow-mo', 'Dreamy', 'Power limit'])
 
@@ -1606,10 +1598,9 @@ describe('ControllerProfilePage', () => {
       profiles: [{
         ...base,
         inputs: [
-          { ...analog, id: 'front', name: 'Front pot', pin: 33 },
-          { ...analog, id: 'side', name: 'Side pot', pin: 34 },
-          { ...analog, id: 'spare', name: 'Spare pot', pin: 35 },
-          { ...analog, id: 'button', name: 'Push button', pin: 25, signal: 'digital' },
+          { ...analog, id: 'front', pin: 33 },
+          { ...analog, id: 'side', pin: 34 },
+          { ...analog, id: 'spare', pin: 35 },
         ],
         globalTransforms: [
           { id: 'brightness', type: 'hardware-brightness', mixinId: 'builtin:hardware-brightness', enabled: true, mode: 'multiply-output', inputId: 'front' },
@@ -1621,50 +1612,44 @@ describe('ControllerProfilePage', () => {
     render(<ControllerProfilePage profileId="ctrl-1" />)
     const wrappers = within(screen.getByRole('heading', { name: 'Wrappers' }).closest('section')!)
     const stored = () => useControllerProfileStore.getState().profiles[0]
-    const source = (name: string) => within(screen.getByRole('textbox', { name: `${name} input name` }).closest('article')!)
+    const source = (name: string) => within(screen.getByRole('heading', { name }).closest('article')!)
     const trigger = wrappers.getByRole('button', { name: 'Bind input to Slow-mo' })
     fireEvent.click(trigger)
     const picker = within(wrappers.getByRole('group', { name: 'Input for Slow-mo' }))
     expect(picker.getAllByRole('button').map((button) => button.textContent)).toEqual([
-      'IO33 Front pot (now Brightness)', 'IO34 Side pot (now Dreamy)', 'IO35 Spare pot', 'Cancel',
+      'IO33 (now Brightness)', 'IO34 (now Dreamy)', 'IO35', 'Cancel',
     ])
-    fireEvent.click(picker.getByRole('button', { name: /Front pot/ }))
+    fireEvent.click(picker.getByRole('button', { name: /IO33/ }))
     await waitFor(() => expect(stored().globalTransforms).toEqual([
       { id: 'brightness', type: 'hardware-brightness', mixinId: 'builtin:hardware-brightness', enabled: false, mode: 'multiply-output', inputId: '' },
       { id: 'dreamy', type: 'dreamy', enabled: true, inputId: 'side' },
       { id: 'slow-mo', type: 'slow-mo', enabled: true, inputId: 'front' },
     ]))
     expect(wrappers.getByText('IO33')).toBeVisible()
-    expect(wrappers.getByText('Front pot')).toBeVisible()
     expect(wrappers.getByText('every Pattern except pat-line')).toBeVisible()
-    expect(source('Front pot').getByText('Slow-mo')).toBeVisible()
-    expect(source('Front pot').getByText('every Pattern except pat-line')).toBeVisible()
+    expect(source('IO33').getByText('Slow-mo')).toBeVisible()
+    expect(source('IO33').getByText('every Pattern except pat-line')).toBeVisible()
     expect(stored().patternBindings).toEqual([binding])
 
     fireEvent.click(wrappers.getByRole('button', { name: 'Unbind Dreamy' }))
     fireEvent.click(wrappers.getByRole('button', { name: 'Bind input to Dreamy' }))
     const dreamyPicker = within(wrappers.getByRole('group', { name: 'Input for Dreamy' }))
-    fireEvent.click(dreamyPicker.getByRole('button', { name: 'IO33 Front pot (now Slow-mo)' }))
+    fireEvent.click(dreamyPicker.getByRole('button', { name: 'IO33 (now Slow-mo)' }))
     await waitFor(() => expect(stored().globalTransforms).toEqual([
       { id: 'brightness', type: 'hardware-brightness', mixinId: 'builtin:hardware-brightness', enabled: false, mode: 'multiply-output', inputId: '' },
       { id: 'dreamy', type: 'dreamy', enabled: true, inputId: 'front' },
       { id: 'slow-mo', type: 'slow-mo', enabled: true },
     ]))
     expect(wrappers.getByText('slider, set per Pattern')).toBeVisible()
-    expect(source('Front pot').getByText('Dreamy')).toBeVisible()
-    fireEvent.click(source('Spare pot').getByRole('button', { name: 'Use Spare pot for a Wrapper' }))
-    const inputPicker = within(source('Spare pot').getByRole('group', { name: 'Wrapper for Spare pot' }))
+    expect(source('IO33').getByText('Dreamy')).toBeVisible()
+    fireEvent.click(source('IO35').getByRole('button', { name: 'Use IO35 for a Wrapper' }))
+    const inputPicker = within(source('IO35').getByRole('group', { name: 'Wrapper for IO35' }))
     fireEvent.click(inputPicker.getByRole('button', { name: 'Dreamy' }))
     await waitFor(() => expect(stored().globalTransforms.find((transform) => transform.type === 'dreamy'))
       .toMatchObject({ enabled: true, inputId: 'spare' }))
-    expect(source('Spare pot').getByText('every Pattern')).toBeVisible()
-    expect(source('Front pot').queryByText('Dreamy')).not.toBeInTheDocument()
+    expect(source('IO35').getByText('every Pattern')).toBeVisible()
+    expect(source('IO33').queryByText('Dreamy')).not.toBeInTheDocument()
     expect(stored().patternBindings).toEqual([binding])
-    fireEvent.click(source('Spare pot').getByRole('button', { name: 'Adjust Spare pot' }))
-    fireEvent.change(source('Spare pot').getByRole('combobox', { name: 'Spare pot signal' }), { target: { value: 'digital' } })
-    expect(await source('Spare pot').findByText(/Dreamy, which needs an analog signal/)).toBeVisible()
-    expect(wrappers.getAllByText('slider, set per Pattern')).toHaveLength(2)
-    expect(wrappers.getByRole('button', { name: 'Unbind Dreamy' })).toBeVisible()
     await settleProfileAsync()
   })
 
@@ -1676,7 +1661,6 @@ describe('ControllerProfilePage', () => {
           ...profile,
           inputs: [{
             id: 'pot0',
-            name: 'Front pot',
             pin: 33,
             signal: 'analog',
             smoothing: 0.2,
@@ -1694,8 +1678,8 @@ describe('ControllerProfilePage', () => {
       fireEvent.click(trigger)
       expect(rowPicker()).toBeVisible()
 
-      fireEvent.click(screen.getByRole('button', { name: 'Use Front pot for a Wrapper' }))
-      const cardPicker = within(screen.getByRole('group', { name: 'Wrapper for Front pot' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Use IO33 for a Wrapper' }))
+      const cardPicker = within(screen.getByRole('group', { name: 'Wrapper for IO33' }))
       await act(async () => {
         fireEvent.click(cardPicker.getByRole('button', { name: 'Slow-mo' }))
       })
@@ -1710,15 +1694,15 @@ describe('ControllerProfilePage', () => {
     })
 
     it('keeps the input card picker closed after binding from the Wrapper row and unbinding', async () => {
-      const triggerName = 'Use Front pot for a Wrapper'
-      const cardPicker = () => screen.queryByRole('group', { name: 'Wrapper for Front pot' })
+      const triggerName = 'Use IO33 for a Wrapper'
+      const cardPicker = () => screen.queryByRole('group', { name: 'Wrapper for IO33' })
       fireEvent.click(screen.getByRole('button', { name: triggerName }))
       expect(cardPicker()).toBeVisible()
 
       fireEvent.click(screen.getByRole('button', { name: 'Bind input to Slow-mo' }))
       const rowPicker = within(screen.getByRole('group', { name: 'Input for Slow-mo' }))
       await act(async () => {
-        fireEvent.click(rowPicker.getByRole('button', { name: 'IO33 Front pot' }))
+        fireEvent.click(rowPicker.getByRole('button', { name: 'IO33' }))
       })
       expect(cardPicker()).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: triggerName })).not.toBeInTheDocument()
@@ -1738,7 +1722,7 @@ describe('ControllerProfilePage', () => {
       expect(rowPicker()).toBeVisible()
 
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Remove Front pot' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Remove IO33' }))
       })
       expect(trigger).toBeDisabled()
       expect(rowPicker()).not.toBeInTheDocument()
@@ -1759,7 +1743,6 @@ describe('ControllerProfilePage', () => {
         ...base,
         inputs: [{
           id: 'pot0',
-          name: 'Front pot',
           pin: 33,
           signal: 'analog',
           smoothing: 0.2,
@@ -1779,7 +1762,7 @@ describe('ControllerProfilePage', () => {
 
     expect(screen.queryByText('Nothing yet')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Use Front pot for a Wrapper' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use IO33 for a Wrapper' }))
     fireEvent.click(screen.getByRole('button', { name: /^Brightness$/ }))
 
     await waitFor(() => {
@@ -1788,89 +1771,28 @@ describe('ControllerProfilePage', () => {
         .toMatchObject({ enabled: true, inputId: 'pot0' })
     })
     expect(await screen.findByText('every Pattern except pat-line')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Use Front pot for a Wrapper' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Use IO33 for a Wrapper' })).not.toBeInTheDocument()
     expect(useControllerProfileStore.getState().profiles[0].patternBindings).toEqual([
       { id: 'b1', patternId: 'pat-line', inputId: 'pot0', target: { kind: 'call-function', name: 'triggerBurst' } },
     ])
   })
 
-  it('reports brightness on a digital input on that input with a direct correction (#772)', async () => {
+  it('offers only IO33 on a pre-3.5 board and disables Add once that pin is occupied', async () => {
     const base = seedProfile()
     useControllerProfileStore.setState({
-      profiles: [{
-        ...base,
-        inputs: [{
-          id: 'btn0',
-          name: 'Panel button',
-          pin: 33,
-          signal: 'digital',
-          smoothing: 0,
-          fallback: 0,
-          invert: false,
-        }],
-        globalTransforms: base.globalTransforms.map((transform) =>
-          transform.type === 'hardware-brightness'
-            ? { ...transform, enabled: true, inputId: 'btn0' }
-            : transform,
-        ),
-      }],
+      profiles: [{ ...base, board: { ...base.board, hardwareRevision: 3.4 } }],
     })
 
     render(<ControllerProfilePage profileId="ctrl-1" />)
-
-    expect(screen.getByText(
-      'Input "btn0" drives hardware brightness, which needs an analog signal. A digital input emits nothing.',
-    )).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Switch this input to analog' }))
-
-    await waitFor(() => {
-      expect(useControllerProfileStore.getState().profiles[0].inputs[0].signal).toBe('analog')
-    })
-    expect(screen.queryByText(/needs an analog signal/)).not.toBeInTheDocument()
-  })
-
-  it('repairs a digital brightness input on a non-analog pin in one click (#772)', async () => {
-    const base = seedProfile()
-    const broken = {
-      ...base,
-      inputs: [{
-        id: 'btn0',
-        name: 'Panel button',
-        pin: 25,
-        signal: 'digital' as const,
-        smoothing: 0,
-        fallback: 0,
-        invert: false,
-      }],
-      globalTransforms: base.globalTransforms.map((transform) =>
-        transform.type === 'hardware-brightness'
-          ? { ...transform, enabled: true, inputId: 'btn0' }
-          : transform,
-      ),
-    }
-    useControllerProfileStore.setState({ profiles: [broken], profilesLoaded: true })
-    // Persist through the real record gate. A correction that only switches the
-    // signal leaves IO25 unreadable, the PATCH is refused, and the store rolls
-    // the optimistic edit back to digital (#772).
-    setPersonalContentProvider({
-      ...demoPersonalContentProvider,
-      updateControllerProfile: async (_id, changes) => {
-        assertValidControllerProfile({ ...broken, ...changes })
-      },
-    })
-
-    render(<ControllerProfilePage profileId="ctrl-1" />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to analog on IO33' }))
-
-    await waitFor(() => {
-      expect(useControllerProfileStore.getState().profiles[0].inputs[0]).toMatchObject({
-        signal: 'analog',
-        pin: 33,
-      })
-    })
-    expect(screen.queryByText(/needs an analog signal/)).not.toBeInTheDocument()
+    const add = screen.getByRole('button', { name: 'Add input' })
+    await act(async () => { fireEvent.click(add) })
+    const card = within(screen.getByRole('heading', { name: 'IO33' }).closest('article')!)
+    expect(add).toBeDisabled()
+    expect(card.queryByRole('textbox', { name: /input name/ })).not.toBeInTheDocument()
+    fireEvent.click(card.getByRole('button', { name: 'Adjust IO33' }))
+    expect(within(card.getByRole('combobox', { name: 'IO33 pin' })).getAllByRole('option').map((option) => option.textContent))
+      .toEqual(['IO33'])
+    expect(card.queryByRole('combobox', { name: /signal/i })).not.toBeInTheDocument()
   })
 
   it('does not resurrect the previous connection\'s metadata read on reconnect (#772)', async () => {
@@ -1879,7 +1801,6 @@ describe('ControllerProfilePage', () => {
       ...base,
       inputs: [{
         id: 'pot0',
-        name: 'Front pot',
         pin: 33,
         signal: 'analog' as const,
         smoothing: 0.2,
@@ -1949,7 +1870,7 @@ describe('ControllerProfilePage', () => {
 
     // The installed-Pattern choices offered for a new use are exactly what the
     // completed bindings read found, so they are what this connection knows.
-    fireEvent.click(screen.getByLabelText('Use Front pot for one Pattern'))
+    fireEvent.click(screen.getByLabelText('Use IO33 for one Pattern'))
     expect(await screen.findByText('Choose an installed managed Pattern')).toBeInTheDocument()
     const retainedPrograms = useControllerPanelStore.getState().programsByController['192.168.8.224']
 
@@ -1986,7 +1907,6 @@ describe('ControllerProfilePage', () => {
         ...profile,
         inputs: [{
           id: 'pot0',
-          name: 'Front pot',
           pin: 33,
           signal: 'analog',
           smoothing: 0.2,
@@ -2000,7 +1920,7 @@ describe('ControllerProfilePage', () => {
 
     // The browser flow proves native Space activation. This lighter component
     // oracle checks the semantic control, accessible name, focus, and action.
-    const brightness = screen.getByRole('button', { name: 'Use Front pot for a Wrapper' })
+    const brightness = screen.getByRole('button', { name: 'Use IO33 for a Wrapper' })
     expect(brightness).not.toHaveAttribute('tabindex', '-1')
     brightness.focus()
     expect(brightness).toHaveFocus()
@@ -2012,12 +1932,12 @@ describe('ControllerProfilePage', () => {
         .toMatchObject({ enabled: true })
     })
 
-    const adjust = screen.getByRole('button', { name: 'Adjust Front pot' })
+    const adjust = screen.getByRole('button', { name: 'Adjust IO33' })
     adjust.focus()
     expect(adjust).toHaveFocus()
     fireEvent.click(adjust)
-    expect(screen.getByRole('combobox', { name: 'Front pot pin' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Done adjusting Front pot' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'IO33 pin' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Done adjusting IO33' })).toBeInTheDocument()
   })
 
   it('does not expose the retired output declaration (#743)', () => {

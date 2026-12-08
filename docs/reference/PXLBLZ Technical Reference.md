@@ -833,9 +833,11 @@ count focuses the first affected tag in the saved table and highlights its
 rows. The Shows group names the enabled timing Wrappers when it contains
 saved Shows.
 
-**Inputs and effective uses.** Input records carry pin, signal, smoothing,
-fallback, and inversion; bindings target an exported slider, function, or
-variable with optional range/quantize. `controllerInputUses.ts` is the pure
+**Inputs and effective uses.** An input is identified to the user by its pin,
+which must be analog-capable and unique on the profile. The store keeps the
+input's ID stable across pin edits. Records carry a constant analog signal
+alongside pin, smoothing, fallback and inversion. Bindings target an exported
+slider, function or variable with optional range/quantize. `controllerInputUses.ts` is the pure
 derivation the profile page consumes: one presentation per input — pin,
 physical facts, brightness assignment, ordered uses, input-scoped issues —
 stating **effective behavior** only (would this configuration emit code right
@@ -845,22 +847,19 @@ designed as one signal in #777.
 
 Validation errors partition to the input that owns them
 (`inputs.<id>.` / `patternBindings.<id>.*` path prefixes) and render on that
-card with a direct correction. Corrections are qualified against the whole
-profile before being offered — a repair that would trade one error for another
-is not advertised. Hardware brightness on a non-analog input is an error (the
-pass recipe gates on `input.signal === 'analog'`, so it silently emitted
-nothing before #772); the correction switches the input to analog and moves it
-to a free analog pin when needed. Brightness assignment writes the single
-seeded `hardware-brightness` transform's `enabled`/`inputId`, so exclusivity
-across inputs is inherent. When a Pattern binding and hardware brightness name
+card. The authenticated writer rejects non-analog signals, incapable pins
+and duplicate pins before writing any of the requested edits. Brightness
+assignment writes the single seeded `hardware-brightness` transform's
+`enabled`/`inputId`. Removing its input clears that transform in the same
+write. When a Pattern binding and hardware brightness name
 the same input, the recipe emits only the binding for that Pattern; the
 input's use states that scope (`every Pattern except Caustics`). An input's
 **Use for a Wrapper** picker offers Brightness. The Wrappers section shows
 Brightness while the transform names an existing input and offers Unbind.
 
-`ControllerInput.role` was removed in #772: all its values were inert.
-`normalizeControllerInputs` strips the stray key on read so edits cannot write
-it back. `controllerProfileLiveStore` owns the profile route's
+`normalizeControllerInputs` strips the retired `name` and `role` on read
+and before input writes. Valid profiles from before #1299 keep their
+emitted bytes and both signatures. `controllerProfileLiveStore` owns the profile route's
 connection-bound bindings read; its read key combines live IP, the
 connection's `liveEpoch`, and program-list content, so a reconnect cannot pass
 off the previous connection's answer as current.

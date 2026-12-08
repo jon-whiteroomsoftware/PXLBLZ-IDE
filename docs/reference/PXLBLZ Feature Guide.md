@@ -327,18 +327,20 @@ hardware knowledge lives:
   profile. A timing Wrapper adds a native Pixelblaze slider to each saved
   Pattern it fits. Select **Bind input** to let an analog input drive it.
   The row shows the input and which Patterns use it. The Controller panel
-  shows the input name in place of the slider for the running Pattern.
+  shows the input's pin in place of the slider for the running Pattern.
   **Unbind** brings back each Pattern's slider. Select the skipped count
   next to a Wrapper to reach the affected Patterns. Set Power limit from
   a fixed value or derive it from your supply budget and full-white load.
   Studio Patterns and exports keep their authored source.
-- **Inputs.** Describe a potentiometer or button once (pin, signal,
-  smoothing). Open **Use for a Wrapper** on an analog input and select
+- **Inputs.** Each potentiometer has one card labeled by its analog pin.
+  **Add input** picks the lowest free pin and is unavailable when all are
+  taken. **Adjust** offers the current pin and any free analog pins.
+  Open **Use for a Wrapper** and select
   **Brightness**, **Slow-mo**, or **Dreamy**. Each input drives one Wrapper
   at a time. Picking an assigned input from a Wrapper row moves it to that
   Wrapper. A Pattern binding on the same input takes precedence for that
-  Pattern and keeps its timing slider. Validation flags problems on the
-  input that owns them, with one-click fixes.
+  Pattern and keeps its timing slider. Removing an input also turns off any
+  Brightness it drove. Slow-mo and Dreamy return to their sliders.
 - **Saved by PXLBLZ.** The profile counts saved Patterns and Shows in one
   heading, with one update line above the **Patterns** and **Shows** groups.
   **Other Patterns** lists the remaining programs. The running row has a green

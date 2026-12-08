@@ -4043,7 +4043,6 @@ describe('controllerStore (keyed)', () => {
         inputs: [
           {
             id: 'speed-pot',
-            name: 'Speed pot',
             pin: 33,
             signal: 'analog',
             smoothing: 0.2,
@@ -4098,7 +4097,6 @@ describe('controllerStore (keyed)', () => {
         inputs: [
           {
             id: 'brightness-pot',
-            name: 'Brightness pot',
             pin: 33,
             signal: 'analog',
             smoothing: 0.2,
@@ -4145,7 +4143,6 @@ describe('controllerStore (keyed)', () => {
         }),
         inputs: [{
           id: 'brightness-pot',
-          name: 'Brightness pot',
           pin: 33,
           signal: 'analog',
           smoothing: 0.2,

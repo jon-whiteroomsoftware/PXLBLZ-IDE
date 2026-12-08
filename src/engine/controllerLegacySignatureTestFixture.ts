@@ -20,8 +20,8 @@ export const LEGACY_SIGNATURE_PATTERN_ID = 'pat-line'
 /** The map dimension the fixture signature was stored under. */
 export const LEGACY_SIGNATURE_MAP_DIM = 2 as const
 
-/** The same profile the fixture signature describes, in the post-#772 model:
- * identical configuration, no `role`. Nothing here changes generated code
+/** The same profile the fixture signature describes, in today's model:
+ * identical configuration, no retired annotations. Nothing here changes generated code
  * relative to the record above — that is the whole point of the comparison. */
 export function legacySignatureProfile(): ControllerProfile {
   return {
@@ -30,7 +30,6 @@ export function legacySignatureProfile(): ControllerProfile {
     board: { kind: 'pixelblaze-v3-standard' },
     inputs: [{
       id: 'pot0',
-      name: 'Front pot',
       pin: 33,
       signal: 'analog',
       smoothing: 0.2,

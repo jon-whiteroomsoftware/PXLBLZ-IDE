@@ -1,4 +1,5 @@
 import {
+  controllerInputPinLabel,
   enabledControllerWrappers,
   wrapperInputsFor,
   type ControllerProfile,
@@ -79,7 +80,7 @@ export function prepareControllerArtifactDelivery({
       const inputs: NonNullable<ControllerWrapperOutcome['inputs']> = {}
       for (const type of decision.inputs) {
         const input = driven[type]
-        if (input) inputs[type] = { inputId: input.id, name: input.name }
+        if (input) inputs[type] = { inputId: input.id, name: controllerInputPinLabel(input.pin) }
       }
       wrapperOutcome.inputs = inputs
     }

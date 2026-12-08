@@ -51,7 +51,6 @@ const profile: ControllerProfile = {
   inputs: [
     {
       id: 'pot0',
-      name: 'Brightness pot',
       pin: 33,
       signal: 'analog',
       smoothing: 0.2,
@@ -222,8 +221,8 @@ describe('D1 controller profile persistence', () => {
     })).toEqual(profile)
   })
 
-  it('drops the retired input role annotation when reading D1 rows (#772)', () => {
-    const legacyInputs = profile.inputs.map((input) => ({ ...input, role: 'brightness' }))
+  it('drops retired input annotations when reading D1 rows', () => {
+    const legacyInputs = profile.inputs.map((input) => ({ ...input, name: 'Old label', role: 'brightness' }))
 
     const read = controllerProfileFromRow({
       id: 'ctrl-1',
@@ -244,20 +243,6 @@ describe('D1 controller profile persistence', () => {
     })
 
     expect(read.inputs).toEqual(profile.inputs)
-    for (const input of read.inputs) expect(input).not.toHaveProperty('role')
-  })
-
-  it('stores a profile whose configuration is coherent but does nothing (#772)', () => {
-    // Hardware brightness on a digital input is a validation error the user must
-    // see and repair. Blocking the write would trap the profile: every later
-    // edit, including the repair itself, would be rejected too.
-    const stuck: ControllerProfile = {
-      ...profile,
-      inputs: [{ ...profile.inputs[0], signal: 'digital' }],
-      patternBindings: [],
-    }
-
-    expect(() => assertValidControllerProfile(stuck)).not.toThrow()
   })
 
   it('still refuses a profile the record model cannot represent', () => {
@@ -354,7 +339,7 @@ describe('D1 controller profile persistence', () => {
     expect(calls).toEqual([])
   })
 
-  it('rejects each invalid Wrapper edit over authenticated PATCH and reads back the whole prior row', async () => {
+  it('rejects each invalid profile edit over authenticated PATCH and reads back the whole prior row', async () => {
     using sqlite = new DatabaseSync(':memory:')
     for (const migration of readdirSync('migrations').filter((name) => /^\d+.*\.sql$/.test(name)).sort()) {
       sqlite.exec(readFileSync(`migrations/${migration}`, 'utf8'))
@@ -366,7 +351,13 @@ describe('D1 controller profile persistence', () => {
       ...profile,
       inputs: [...profile.inputs, { ...profile.inputs[0], id: 'pot1', pin: 34 }],
     }
-    await createD1ControllerProfile(db, userId, existing)
+    const legacy = {
+      ...existing,
+      inputs: [{ ...existing.inputs[0], name: 'Old dial' }, { ...existing.inputs[1], role: 'assignable' }],
+    }
+    await createD1ControllerProfile(db, userId, legacy)
+    const raw = () => sqlite.prepare('SELECT * FROM controller_profiles WHERE id = ?').get(existing.id)!
+    expect(JSON.parse(String(raw().inputs_json))).toEqual(existing.inputs)
     const token = await createSessionToken({
       userId, primaryProvider: 'github', primaryHandle: 'test',
       githubUserId: '123', githubLogin: 'test', displayName: 'Test', avatarUrl: null,
@@ -375,7 +366,7 @@ describe('D1 controller profile persistence', () => {
       params: { id: existing.id },
       env: { SESSION_SECRET: 'test-secret', PXLBLZ_DB: db },
     }
-    function request(method: string, changes?: Partial<ControllerProfile>) {
+    function request(method: string, changes?: object) {
       return new Request(`https://pxlblz.example/api/controllers/${existing.id}`, {
         method,
         headers: { cookie: `${sessionCookieName}=${encodeURIComponent(token)}`, 'content-type': 'application/json' },
@@ -391,23 +382,47 @@ describe('D1 controller profile persistence', () => {
       { additions: [{ ...dreamy, enabled: false }], error: /Dreamy is off/ },
       { additions: [slowMo, { ...slowMo, id: 'duplicate', inputId: 'pot0' }], error: /a single slow-mo/ },
     ]
-    for (const { additions, error } of invalid) {
+    const badInputs = [
+      { inputs: [existing.inputs[0], { ...existing.inputs[1], pin: 33 }], error: /IO33 is assigned/ },
+      { inputs: [existing.inputs[0], { ...existing.inputs[1], signal: 'digital' }], error: /must use an analog signal/ },
+      { inputs: [existing.inputs[0], { ...existing.inputs[1], signal: 'other' }], error: /must use an analog signal/ },
+      { inputs: [existing.inputs[0], { ...existing.inputs[1], pin: 25 }], error: /IO25 for analog input/ },
+      { board: { ...existing.board, hardwareRevision: 3.4 }, error: /analog inputs are IO33/ },
+    ]
+    const before = raw()
+    for (const { patch, error } of [
+      ...invalid.map(({ additions, error }) => ({ patch: { globalTransforms: [...existing.globalTransforms, ...additions] }, error })),
+      ...badInputs.map(({ error, ...patch }) => ({ patch, error })),
+    ]) {
       const response = await onRequestPatch({
-        ...context, request: request('PATCH', { name: 'Rejected rename', globalTransforms: [...existing.globalTransforms, ...additions] }),
+        ...context, request: request('PATCH', { name: 'Rejected rename', ...patch }),
       })
       expect(response.status).toBe(400)
       expect((await response.json()).error).toMatch(error)
       const read = await onRequestGet({ ...context, request: request('GET') })
       expect(read.status).toBe(200)
       await expect(read.json()).resolves.toEqual({ controller: existing })
+      expect(raw()).toEqual(before)
     }
+
+    // Opening a pre-adoption row strips annotations in the response, not in D1.
+    sqlite.prepare('UPDATE controller_profiles SET inputs_json = ? WHERE id = ?')
+      .run(JSON.stringify(legacy.inputs), existing.id)
+    const historicalRow = raw()
+    const opened = await onRequestGet({ ...context, request: request('GET') })
+    await expect(opened.json()).resolves.toEqual({ controller: existing })
+    expect(raw()).toEqual(historicalRow)
+
     const response = await onRequestPatch({
-      ...context, request: request('PATCH', { globalTransforms: [...existing.globalTransforms, slowMo] }),
+      ...context, request: request('PATCH', {
+        name: 'Accepted rename', inputs: legacy.inputs, globalTransforms: [...existing.globalTransforms, slowMo],
+      }),
     })
     expect(response.status).toBe(200)
     const read = await onRequestGet({ ...context, request: request('GET') })
     await expect(read.json()).resolves.toEqual({
-      controller: { ...existing, globalTransforms: [...existing.globalTransforms, slowMo] },
+      controller: { ...existing, name: 'Accepted rename', globalTransforms: [...existing.globalTransforms, slowMo] },
     })
+    expect(JSON.parse(String(raw().inputs_json))).toEqual(existing.inputs)
   })
 })

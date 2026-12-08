@@ -21,13 +21,13 @@ import {
 } from '@/engine/controllerProfileJoin'
 import {
   bindGlobalInputUse,
+  availableAnalogPins,
   normalizeControllerInputs,
   withControllerFirmwareUpdateReport,
   withoutWrapperInput,
   type ControllerBindingTarget,
   type ControllerFirmwareUpdateObservation,
   type ControllerInput,
-  type ControllerInputSignal,
   type ControllerProfile,
   type ControllerWrapperType,
   type GlobalInputUse,
@@ -73,7 +73,7 @@ interface ControllerProfileState {
   /** Re-applies the profile's rolled-back patches together; a still-failing
    * write re-records the failure, so the notice stays up. */
   retryProfileSaveFailure: (profileId: string) => Promise<void>
-  addInput: (profileId: string) => Promise<void>
+  addInput: (profileId: string, pin: number) => Promise<void>
   updateInput: (profileId: string, inputId: string, changes: Partial<ControllerInput>) => Promise<void>
   removeInput: (profileId: string, inputId: string) => Promise<void>
   toggleGlobalTransform: (profileId: string, transformId: string, enabled: boolean) => Promise<void>
@@ -543,14 +543,13 @@ export const useControllerProfileStore = create<ControllerProfileState>()((set, 
     await get().updateProfile(profileId, retryChanges).catch(() => {})
   },
 
-  addInput: async (profileId) => {
+  addInput: async (profileId, pin) => {
     const profile = get().profiles.find((p) => p.id === profileId)
-    if (!profile) return
+    if (!profile || !availableAnalogPins(profile).includes(pin)) return
     const id = nextId('input', profile.inputs)
     const input: ControllerInput = {
       id,
-      name: `Input ${profile.inputs.length + 1}`,
-      pin: 33,
+      pin,
       signal: 'analog',
       smoothing: 0.2,
       fallback: 0.5,
@@ -562,6 +561,7 @@ export const useControllerProfileStore = create<ControllerProfileState>()((set, 
   updateInput: async (profileId, inputId, changes) => {
     const profile = get().profiles.find((p) => p.id === profileId)
     if (!profile) return
+    if (changes.pin !== undefined && !availableAnalogPins(profile, inputId).includes(changes.pin)) return
     await get().updateProfile(profileId, {
       inputs: profile.inputs.map((input) =>
         input.id === inputId ? { ...input, ...changes } : input,
@@ -572,18 +572,19 @@ export const useControllerProfileStore = create<ControllerProfileState>()((set, 
   removeInput: async (profileId, inputId) => {
     const profile = get().profiles.find((p) => p.id === profileId)
     if (!profile) return
-    const drivesWrapper = profile.globalTransforms.some((transform) =>
-      (transform.type === 'slow-mo' || transform.type === 'dreamy') && transform.inputId === inputId)
+    const globalTransforms = profile.globalTransforms.map((transform): GlobalTransform => {
+      if (transform.type === 'hardware-brightness' && transform.inputId === inputId) {
+        return { ...transform, enabled: false, inputId: '' }
+      }
+      if ((transform.type === 'slow-mo' || transform.type === 'dreamy') && transform.inputId === inputId) {
+        return withoutWrapperInput(transform)
+      }
+      return transform
+    })
     await get().updateProfile(profileId, {
       inputs: profile.inputs.filter((input) => input.id !== inputId),
       patternBindings: profile.patternBindings.filter((binding) => binding.inputId !== inputId),
-      // A Wrapper driven by the deleted input stays on with its slider.
-      ...(drivesWrapper ? {
-        globalTransforms: profile.globalTransforms.map((transform) =>
-          (transform.type === 'slow-mo' || transform.type === 'dreamy') && transform.inputId === inputId
-            ? withoutWrapperInput(transform)
-            : transform),
-      } : {}),
+      ...(globalTransforms.some((transform, i) => transform !== profile.globalTransforms[i]) ? { globalTransforms } : {}),
     })
   },
 
@@ -805,5 +806,3 @@ export const useControllerProfileStore = create<ControllerProfileState>()((set, 
     }
   },
 }))
-
-export const CONTROLLER_INPUT_SIGNALS: ControllerInputSignal[] = ['analog', 'digital']

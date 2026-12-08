@@ -26,8 +26,8 @@ const nameTaken: WrapperSkip = { reason: 'control-name-taken', message: 'engine 
 const profile: ControllerProfile = {
   id: 'tags', name: 'Tags', board: { kind: 'pixelblaze-v3-standard' }, updatedAt: 1,
   inputs: [
-    { id: 'knob', name: 'Knob', pin: 36, signal: 'analog', smoothing: 0, fallback: 0, invert: false },
-    { id: 'fader', name: 'Fader', pin: 39, signal: 'analog', smoothing: 0, fallback: 0, invert: false },
+    { id: 'knob', pin: 36, signal: 'analog', smoothing: 0, fallback: 0, invert: false },
+    { id: 'fader', pin: 39, signal: 'analog', smoothing: 0, fallback: 0, invert: false },
   ],
   globalTransforms: [],
   patternBindings: [

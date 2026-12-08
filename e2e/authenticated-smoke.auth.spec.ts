@@ -1112,8 +1112,8 @@ test('edits and persists a Controller input use across responsive and keyboard f
       lastKnownPixelCount: 256,
       board: { kind: 'pixelblaze-v3-standard', hardwareRevision: 3.5, firmwareVersion: '3.67' },
       inputs: [
-        { id: 'pot0', name: 'Front pot', pin: 33, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: false },
-        { id: 'btn0', name: 'Panel button', pin: 34, signal: 'digital', smoothing: 0, fallback: 0, invert: false },
+        { id: 'pot0', pin: 33, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: false },
+        { id: 'pot1', pin: 34, signal: 'analog', smoothing: 0, fallback: 0, invert: false },
       ],
       globalTransforms: [
         {
@@ -1151,7 +1151,7 @@ test('edits and persists a Controller input use across responsive and keyboard f
   const profilePage = page.getByTestId('controller-profile-page')
   await expect(profilePage).toBeVisible()
   expect(await profilePage.getByRole('heading').allTextContents())
-    .toEqual(['Wrappers', 'Inputs', 'Last generated artifact'])
+    .toEqual(['Wrappers', 'Inputs', 'IO33', 'IO34', 'Last generated artifact'])
 
   // The approved two-up trace is a rendered-geometry requirement. A class-name
   // assertion passed while the real Studio pane still stacked both inputs.
@@ -1174,7 +1174,7 @@ test('edits and persists a Controller input use across responsive and keyboard f
   await expect(page.getByText('Nothing yet').first()).toBeVisible()
 
   // Assigning brightness from the keyboard writes the real transform.
-  const frontBrightness = page.getByRole('button', { name: 'Use Front pot for a Wrapper' })
+  const frontBrightness = page.getByRole('button', { name: 'Use IO33 for a Wrapper' })
   await frontBrightness.focus()
   await expect(frontBrightness).toBeFocused()
   await frontBrightness.press('Space')
@@ -1210,32 +1210,22 @@ test('edits and persists a Controller input use across responsive and keyboard f
   // in the Controller-store integration suite, which owns that runtime seam.
   await expect.poll(async () => (await brightnessTransform())?.transform)
     .toMatchObject({ enabled: true, inputId: 'pot0' })
-  await expect.poll(async () => (await brightnessTransform())?.inputs.every((input) => !('role' in input)))
+  await expect.poll(async () => (await brightnessTransform())?.inputs.every((input) => !('role' in input) && !('name' in input)))
     .toBe(true)
 
   await page.reload()
-  await expect(page.getByRole('button', { name: 'Unbind Brightness from Front pot' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Unbind Brightness from IO33' })).toBeVisible()
 
-  // Exactly one hardware-brightness transform exists, so moving brightness to a
-  // digital input is inherently exclusive - and now an error on that input, with
-  // the correction offered where the fault is.
-  await page.getByRole('button', { name: 'Use Panel button for a Wrapper' }).click()
+  // Moving Brightness releases the previous pin.
+  await page.getByRole('button', { name: 'Use IO34 for a Wrapper' }).click()
   await brightnessOption.click()
-  await expect(page.getByRole('button', { name: 'Unbind Brightness from Front pot' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Unbind Brightness from IO33' })).toHaveCount(0)
   await expect(page.getByText('Nothing yet', { exact: true })).toBeVisible()
-  await expect(page.getByText(/needs an analog signal/)).toBeVisible()
-
-  await page.getByRole('button', { name: 'Switch this input to analog' }).click()
-  await expect(page.getByText(/needs an analog signal/)).toHaveCount(0)
   await expect.poll(async () => (await brightnessTransform())?.transform)
-    .toMatchObject({ enabled: true, inputId: 'btn0' })
-  await expect.poll(async () => (await brightnessTransform())?.inputs
-    .find((input) => input.id === 'btn0')?.signal)
-    .toBe('analog')
+    .toMatchObject({ enabled: true, inputId: 'pot1' })
 
   await page.reload()
-  await expect(page.getByRole('button', { name: 'Unbind Brightness from Panel button' })).toBeVisible()
-  await expect(page.getByText(/needs an analog signal/)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Unbind Brightness from IO34' })).toBeVisible()
 
   // The browser stays wide while the authoring pane narrows, matching a user
   // dragging the adjacent pane splitter. Column count must follow this pane,
@@ -1270,7 +1260,7 @@ test('edits and persists a Controller input use across responsive and keyboard f
   const limitPower = page.getByRole('switch', { name: 'Power limit' })
   await limitPower.scrollIntoViewIfNeeded()
   await expect(limitPower).toBeInViewport({ ratio: 1 })
-  const adjustFrontPot = page.getByRole('button', { name: 'Adjust Front pot' })
+  const adjustFrontPot = page.getByRole('button', { name: 'Adjust IO33' })
   await adjustFrontPot.scrollIntoViewIfNeeded()
   await expect(adjustFrontPot).toBeInViewport({ ratio: 1 })
 })

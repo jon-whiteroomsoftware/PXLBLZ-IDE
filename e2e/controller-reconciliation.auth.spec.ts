@@ -1,8 +1,13 @@
 import { readFile } from 'node:fs/promises'
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { Locator, Page } from '@playwright/test'
-import { artifactHash, stripPxlblzBanner } from '../src/engine/artifactStamp'
+import { artifactHash, stampArtifact, stripPxlblzBanner } from '../src/engine/artifactStamp'
 import type { ControllerProfile } from '../src/engine/controllerProfile'
 import type { ControllerPushRecords } from '../src/engine/controllerPushRecord'
+import { ADOPTION_PATTERN_ID, ADOPTION_PIXEL_COUNT, ADOPTION_SOURCE, prePinLabelProfile } from '../src/engine/controllerInputAdoptionProfiles'
+import { PRE_PIN_LABEL_DELIVERY } from '../src/engine/controllerInputAdoptionTestFixture'
 import { controllerProfileArtifactSignature, controllerProfilePassRecipe } from '../src/engine/controllerProfilePassRecipe'
 import { formatWrapperSkipReason, savedRowDomId } from '../src/engine/controllerWrapperTags'
 import { decodePbp, encodePbp } from '../src/engine/pbpEncode'
@@ -299,7 +304,7 @@ for (const width of [1440, 641]) {
     const seedProfile: ControllerProfile = {
       ...profile,
       lastKnownPixelCount: 64,
-      inputs: [{ id: 'knob', name: 'Wash knob', pin: 36, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: false }],
+      inputs: [{ id: 'knob', pin: 36, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: false }],
       globalTransforms: [...profile.globalTransforms, {
         id: 'hardware-brightness', type: 'hardware-brightness', mixinId: 'builtin:hardware-brightness',
         mode: 'multiply-output', enabled: false, inputId: '',
@@ -456,9 +461,9 @@ for (const width of [1440, 641]) {
     await expect(appliedPill('slow-mo')).toHaveCount(0)
 
     const unboundSource = await profileTestSource(page, fit.id)
-    const trigger = profilePage.getByRole('button', { name: 'Use Wash knob for a Wrapper' })
+    const trigger = profilePage.getByRole('button', { name: 'Use IO36 for a Wrapper' })
     await trigger.click()
-    const picker = profilePage.getByRole('group', { name: 'Wrapper for Wash knob' })
+    const picker = profilePage.getByRole('group', { name: 'Wrapper for IO36' })
     await expect(picker.getByRole('button')).toHaveText(['Brightness', 'Slow-mo', 'Dreamy', 'Cancel'])
     await picker.getByRole('button', { name: 'Cancel' }).click()
     await expect(trigger).toBeFocused()
@@ -666,11 +671,11 @@ for (const width of [1440, 641]) {
     const show = { ...independent, id: 'pxbPortableShow01', name: 'Fixture Show', binding: 'show:fixture-1278' }
     const foreign = programs[3]
     const fixturePrograms = [fit, optOut, independent, clash, memory, show, foreign]
-    const input = { id: 'tempo', name: 'Tempo dial', pin: 33, signal: 'analog' as const, smoothing: 0.2, fallback: 0, invert: false }
+    const input = { id: 'tempo', pin: 33, signal: 'analog' as const, smoothing: 0.2, fallback: 0, invert: false }
     const seedProfile: ControllerProfile = {
       ...profile,
       lastKnownPixelCount: 64,
-      inputs: [input, { ...input, id: 'wash', name: 'Wash dial', pin: 36 }],
+      inputs: [input, { ...input, id: 'wash', pin: 36 }],
       globalTransforms: [...profile.globalTransforms, { id: 'slow-mo', type: 'slow-mo', enabled: true }],
       patternBindings: [
         { id: 'opt-out', patternId: optOut.binding!, inputId: input.id, target: { kind: 'call-exported-slider', name: 'sliderWash' } },
@@ -734,7 +739,7 @@ for (const width of [1440, 641]) {
     const bindSlow = wrappers.getByRole('button', { name: 'Bind input to Slow-mo' })
     const unbindSlow = wrappers.getByRole('button', { name: 'Unbind Slow-mo', exact: true })
     const picker = wrappers.getByRole('group', { name: 'Input for Slow-mo' })
-    const tempoChoice = (name: string) => picker.getByRole('button', { name: `IO${input.pin} ${name}`, exact: true })
+    const tempoChoice = () => picker.getByRole('button', { name: 'IO33', exact: true })
 
     await connectFixture(page)
     await waitForRun(0)
@@ -761,10 +766,10 @@ for (const width of [1440, 641]) {
     const baselineSaves = await saves()
     const beforeBind = await runStarts()
     await bindSlow.press('Space')
-    await expect(picker.getByRole('button')).toHaveText(['IO33 Tempo dial', 'IO36 Wash dial', 'Cancel'])
+    await expect(picker.getByRole('button')).toHaveText(['IO33', 'IO36', 'Cancel'])
     await wrappers.scrollIntoViewIfNeeded()
     await capture('wrapper-picker')
-    await tempoChoice(input.name).click()
+    await tempoChoice().click()
     await expect(wrappers.getByText('every Pattern except Embers')).toBeVisible()
     await expect(unbindSlow).toBeFocused()
     await waitForRun(beforeBind)
@@ -800,15 +805,15 @@ for (const width of [1440, 641]) {
     await togglePanel.click()
     const panel = page.getByTestId('controller-panel-popover')
     const panelInput = (name: string) => panel.locator('[data-deck="cell"]').getByText(name, { exact: true })
-    await expect(panelInput(input.name)).toBeVisible()
+    await expect(panelInput('IO33')).toBeVisible()
     await expect(panel.getByRole('slider', { name: 'Slow-mo', exact: true })).toHaveCount(0)
     await capture('panel-input')
     await togglePanel.click()
 
     const afterBindSaves = await saves()
     const beforeSample = await runStarts()
-    await page.getByRole('button', { name: 'Adjust Tempo dial' }).click()
-    await page.getByRole('checkbox', { name: 'Tempo dial invert' }).check()
+    await page.getByRole('button', { name: 'Adjust IO33' }).click()
+    await page.getByRole('checkbox', { name: 'IO33 invert' }).check()
     await waitForRun(beforeSample)
     // Embers opts out of the Wrapper input but its own Control still samples it.
     const samplingIds = [...appliedIds, optOut.id]
@@ -820,18 +825,6 @@ for (const width of [1440, 641]) {
     await reconnectWithoutSave()
 
     const afterSampleSaves = await saves()
-    const name = page.getByRole('textbox', { name: 'Tempo dial input name' })
-    const renamedInput = 'Renamed tempo dial'
-    await name.fill(renamedInput)
-    await name.press('Enter')
-    await expect.poll(async () => (await storedProfile()).inputs[0].name).toBe(renamedInput)
-    await togglePanel.click()
-    await expect(panelInput(renamedInput)).toBeVisible()
-    await togglePanel.click()
-    expect(await saves()).toEqual(afterSampleSaves)
-    expect(await relay(page, 'savedBytes')).toEqual(sampledBytes)
-    await reconnectWithoutSave()
-
     const beforeUnbind = await runStarts()
     await unbindSlow.click()
     await waitForRun(beforeUnbind)
@@ -853,7 +846,7 @@ for (const width of [1440, 641]) {
     await expect.poll(() => relay(page, 'waitingSaveIds')).toHaveLength(1)
     const held = await relay(page, 'waitingSaveIds')
     await bindSlow.click()
-    await tempoChoice(renamedInput).click()
+    await tempoChoice().click()
     await expect(pane.getByText(/Updating .* · restarted/)).toBeVisible()
     expect(await runStarts()).toBe(beforeOverlap + 1)
     expect(await relay(page, 'waitingSaveIds')).toEqual(held)
@@ -870,9 +863,9 @@ for (const width of [1440, 641]) {
     const fresh = { ...seedProfile, id: 'rewrites-1278-fresh', deviceId: 'pixelblaze_pb32_665544332212', lastSeenIp: '192.168.8.225' }
     expect((await request.post('/api/controllers', { data: fresh })).ok()).toBe(true)
     await page.goto(`studio/controllers/${fresh.id}`)
-    const inputOffer = page.getByRole('button', { name: 'Use Tempo dial for a Wrapper' })
+    const inputOffer = page.getByRole('button', { name: 'Use IO33 for a Wrapper' })
     await inputOffer.click()
-    const inputPicker = page.getByRole('group', { name: 'Wrapper for Tempo dial' })
+    const inputPicker = page.getByRole('group', { name: 'Wrapper for IO33' })
     await expect(inputPicker.getByRole('button')).toHaveText(['Brightness', 'Slow-mo', 'Dreamy', 'Cancel'])
     await inputPicker.scrollIntoViewIfNeeded()
     await capture('input-offer')
@@ -884,7 +877,7 @@ for (const width of [1440, 641]) {
   })
 }
 
-async function observeRunStarts(page: Page) {
+async function observeRunStarts(page: Page, profileId = profile.id) {
   await page.evaluate(async (profileId) => {
     const path = new URL('/PXLBLZ-IDE/src/store/controllerReconciliationQueue.ts', location.origin).href
     const { ControllerReconciliationQueue } = await import(/* @vite-ignore */ path) as typeof import('../src/store/controllerReconciliationQueue')
@@ -905,8 +898,142 @@ async function observeRunStarts(page: Page) {
     }
     Object.defineProperty(window, '__reconciliationRunStarts', { get: () => starts })
     Object.defineProperty(window, '__reconciliationActiveRuns', { get: () => active })
-  }, profile.id)
+  }, profileId)
   return () => page.evaluate(() => (window as unknown as { __reconciliationRunStarts: number }).__reconciliationRunStarts)
+}
+
+/** Restore the bytes an old writer put in the input JSON column. The current
+ * API would strip those keys, so an API-only seed would miss adoption on read. */
+async function seedLegacyInputColumn(page: Page, legacy: ReturnType<typeof prePinLabelProfile>) {
+  const directory = process.env.PXLBLZ_D1_PERSIST_TO
+  if (!directory) throw new Error('The legacy input fixture needs the isolated Playwright D1 database.')
+  const me = await page.context().request.get('/api/me')
+  expect(me.ok()).toBe(true)
+  const { user: { id: userId } } = await me.json() as { user: { id: string } }
+  expect(userId).toMatch(/^github:playwright-worker-\d+$/)
+  const matching = readdirSync(directory, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.sqlite'))
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((path) => {
+      using db = new DatabaseSync(path, { readOnly: true })
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'controller_profiles'").get()) return false
+      return Boolean(db.prepare('SELECT 1 FROM controller_profiles WHERE user_id = ? AND id = ?').get(userId, legacy.id))
+    })
+  expect(matching).toHaveLength(1)
+  using db = new DatabaseSync(matching[0])
+  db.exec('PRAGMA busy_timeout = 2000')
+  expect(db.prepare('UPDATE controller_profiles SET inputs_json = ? WHERE user_id = ? AND id = ?')
+    .run(JSON.stringify(legacy.inputs), userId, legacy.id).changes).toBe(1)
+}
+
+for (const width of [1440, 420]) {
+  const capture = async (page: Page, state: string) => {
+    const proof = process.env.PXLBLZ_1299_UI_PROOF_DIR
+    if (proof) await page.screenshot({ path: join(proof, `1299-${width}-${state}.png`) })
+  }
+
+  test(`#1299 adopts a pre-pin-label program without Save at ${width}px`, async ({ page }) => {
+    const legacy = prePinLabelProfile('slow-mo')
+    const saved = PRE_PIN_LABEL_DELIVERY['slow-mo']
+    const program = { id: 'pxbInputProof001', name: 'Legacy Pattern' }
+    const stampedAt = '2026-12-07T22:00:00.000Z'
+    const savedSource = stampArtifact(saved.source, {
+      kind: 'pattern', id: ADOPTION_PATTERN_ID, name: program.name, transforms: [...saved.transforms], stampedAt,
+    })
+    const bytes = {
+      [program.id]: Buffer.from(encodePbp({ ...program, sourceCode: savedSource, byteCode: new Uint8Array(8) })).toString('base64'),
+    }
+    await page.setViewportSize({ width, height: 960 })
+    await installFakeControllerHelper(page, {
+      address: ip, programs: [program], activeProgramId: program.id, deviceName: legacy.name,
+      boardType: 'pb32', mac: '11:22:33:44:55:66', pixelCount: ADOPTION_PIXEL_COUNT,
+      savedProgramData: bytes, trackSavedPrograms: true,
+    })
+    const request = page.context().request
+    expect((await request.post('/api/controllers', { data: legacy })).ok()).toBe(true)
+    await seedLegacyInputColumn(page, legacy)
+    expect((await request.post('/api/patterns', {
+      data: { id: ADOPTION_PATTERN_ID, name: program.name, src: ADOPTION_SOURCE, controls: {}, updatedAt: 1 },
+    })).ok()).toBe(true)
+    const metadata = {
+      'controller-bindings': { [ADOPTION_PATTERN_ID]: program.id },
+      'controller-push-records': {
+        [ADOPTION_PATTERN_ID]: {
+          name: program.name, transforms: saved.transforms, stampedAt,
+          artifactHash: artifactHash(saved.source), sourceHash: artifactHash(ADOPTION_SOURCE),
+          profileSignature: saved.artifactSignature, wrapperOutcome: saved.outcome,
+          wrapperProgramId: program.id, wrapperPixelCount: ADOPTION_PIXEL_COUNT,
+        },
+      },
+    }
+    for (const [key, value] of Object.entries(metadata)) {
+      expect((await request.put(`/api/controller-metadata/${key}`, { data: { value: { [ip]: value } } })).ok()).toBe(true)
+    }
+
+    await page.goto(`studio/controllers/${legacy.id}`)
+    const pane = page.getByTestId('controller-saved-programs-pane')
+    // The 420px workspace hides its right pane. The center route and the
+    // Controller panel still exercise adoption at that width.
+    await expect(page.getByTestId('controller-profile-page')).toBeVisible()
+    const runs = await observeRunStarts(page, legacy.id)
+    await connectFixture(page)
+    await expect.poll(runs).toBeGreaterThan(0)
+    await expect.poll(() => page.evaluate(() => (
+      window as unknown as { __reconciliationActiveRuns: number }
+    ).__reconciliationActiveRuns)).toBe(0)
+    await expect(pane.getByText('1 of 1 up to date', { exact: true })).toHaveCount(1)
+    expect(await page.evaluate(() => (
+      window as unknown as { __fakeControllerWrites: Array<{ savedProgramId?: string }> }
+    ).__fakeControllerWrites.filter(({ savedProgramId }) => savedProgramId))).toEqual([])
+    expect(await relay(page, 'savedBytes')).toEqual(bytes)
+
+    await page.getByRole('button', { name: `Toggle ${legacy.name} panel`, exact: true }).click()
+    const panel = page.getByTestId('controller-panel-popover')
+    await expect(panel.locator('[data-deck="cell"]').getByText('IO34', { exact: true })).toBeVisible()
+    await expect(panel.getByRole('slider', { name: 'Slow-mo', exact: true })).toHaveCount(0)
+    await capture(page, 'panel')
+  })
+
+  test(`#1299 edits pin cards and removes the Brightness driver at ${width}px`, async ({ page }) => {
+    const legacy = prePinLabelProfile('brightness')
+    const request = page.context().request
+    expect((await request.post('/api/controllers', { data: legacy })).ok()).toBe(true)
+    await page.setViewportSize({ width, height: 960 })
+    await page.goto(`studio/controllers/${legacy.id}`)
+    const profilePage = page.getByTestId('controller-profile-page')
+    const dial = profilePage.getByRole('article').filter({ has: page.getByRole('heading', { name: 'IO34', exact: true }) })
+    await expect(dial.getByRole('heading', { name: 'IO34' })).toBeVisible()
+    await expect(dial.getByRole('textbox', { name: /input name/i })).toHaveCount(0)
+    await dial.getByRole('button', { name: 'Adjust IO34' }).click()
+    const pinField = dial.getByRole('combobox', { name: / pin$/ })
+    await expect(pinField).toHaveAccessibleName('IO34 pin')
+    await expect(pinField.getByRole('option')).toHaveText(['IO33', 'IO34', 'IO35', 'IO39'])
+    await expect(pinField).toHaveValue('34')
+    await expect(dial.getByRole('combobox', { name: /signal/i })).toHaveCount(0)
+    await expect.poll(() => profilePage.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await pinField.focus()
+    await dial.scrollIntoViewIfNeeded()
+    await capture(page, 'pin-field')
+
+    await dial.getByRole('button', { name: 'Remove IO34' }).click()
+    await expect(dial).toHaveCount(0)
+    const reloadProfile = async () => {
+      const response = await request.get(`/api/controllers/${legacy.id}`)
+      expect(response.ok()).toBe(true)
+      return (await response.json() as { controller: ControllerProfile }).controller
+    }
+    const [brightness] = legacy.globalTransforms
+    const { name: _oldLabel, ...remaining } = legacy.inputs[1]
+    await expect.poll(reloadProfile).toMatchObject({
+      inputs: [remaining],
+      globalTransforms: [{ ...brightness, enabled: false, inputId: '' }],
+    })
+    await page.reload()
+    await expect(profilePage.getByRole('heading', { name: 'IO36', exact: true })).toBeVisible()
+    await expect(profilePage.getByRole('button', { name: /Unbind Brightness/ })).toHaveCount(0)
+    await expect(page.getByTestId('controller-profile-save-failure')).toHaveCount(0)
+    await capture(page, 'brightness-off')
+  })
 }
 
 async function expectSavedDelivery(page: Page, finalDuty: number) {
