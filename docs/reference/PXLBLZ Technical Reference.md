@@ -824,39 +824,29 @@ defines order, refusal, signatures and saved evidence. Each entry may name an
 analog input that drives the Wrapper in place of its slider, one to one with
 Brightness and the other Wrapper (#1278).
 
-The profile's **Wrappers** section writes timing switches through
-`setWrapperEnabled` and Power limit through `editPower`. The profile update
-drives the existing reconciliation queue. Enabled timing rows show the count
-of skipped tags in the current saved inventory. The count and the tags use
-the same connection snapshot and program-id receipt guard. Activating the
-count focuses the first affected tag in the saved table and highlights its
-rows. The Shows group names the enabled timing Wrappers when it contains
-saved Shows.
+**Inputs and Pattern bindings.** The profile page starts with pin-ordered
+input chips. An input is identified by its analog-capable, unique pin. The
+store keeps the input ID stable across pin edits so a Wrapper or binding
+continues to reference it. The Inputs section adds only a free pin and opens
+one chip's tuning at a time. The separate Pattern bindings section edits
+the Pattern, target and input. Moving a binding writes the same binding
+record once, changing only its input ID. New bindings use managed Patterns
+from the current Controller inventory.
 
-**Inputs and effective uses.** An input is identified to the user by its pin,
-which must be analog-capable and unique on the profile. The store keeps the
-input's ID stable across pin edits. Records carry a constant analog signal
-alongside pin, smoothing, fallback and inversion. Bindings target an exported
-slider, function or variable with optional range/quantize. `controllerInputUses.ts` is the pure
-derivation the profile page consumes: one presentation per input — pin,
-physical facts, brightness assignment, ordered uses, input-scoped issues —
-stating **effective behavior** only (would this configuration emit code right
-now?). Whether the artifact already on the Controller predates the profile is
-deliberately not stated per-use; that is a (Controller, Pattern) fact and is
-designed as one signal in #777.
-
-Validation errors partition to the input that owns them
-(`inputs.<id>.` / `patternBindings.<id>.*` path prefixes) and render on that
-card. The authenticated writer rejects non-analog signals, incapable pins
-and duplicate pins before writing any of the requested edits.
+`describeControllerInputUses` projects input pin labels, use state and
+input-scoped diagnostics for the chips. It projects binding-scoped issues
+and uses displaced by each binding for the separate rows. Legacy pin
+corrections are offered only when the whole corrected profile validates.
+The authenticated writer rejects invalid profiles before persisting any
+requested edits.
 
 The Wrappers section always shows Slow-mo, Dreamy, Brightness and Power
 limit. `controllerWrapperChoice.ts` projects the stored transform to a
 radio choice and computes the next profile. Choosing a pin takes it from
 its old Wrapper in the same write. Brightness can be assigned even when an
-older profile has no Brightness transform. Input cards show Pattern uses,
-not Wrapper assignments. For the one-to-one and Pattern opt-out rules,
-see the [Controller Wrappers contract](contracts/controller-wrappers.md).
+older profile has no Brightness transform. The profile update drives the
+existing reconciliation queue. See the [Controller Wrappers contract](contracts/controller-wrappers.md)
+for one-to-one input ownership, Pattern opt-outs and saved program evidence.
 
 `normalizeControllerInputs` strips the retired `name` and `role` on read
 and before input writes. Valid profiles from before #1299 keep their

@@ -18,6 +18,7 @@ import {
 import type { MapRecord, PatternRecord } from '@/engine/personalContentRecords'
 import type { RecoveredSavedProgram } from '@/engine/controllerSavedProgramRead'
 import type { BindingStore } from '@/engine/controllerBinding'
+import type { ControllerProfile } from '@/engine/controllerProfile'
 import type { ControllerPushRecord, ControllerPushRecords } from '@/engine/controllerPushRecord'
 import {
   demoControllerMetadataStorage,
@@ -59,6 +60,10 @@ import {
   queueControllerDeviceWrite,
 } from '@/engine/controllerDeviceWriteQueue'
 import { expectDisabledReason } from '@/components/ui/disabled-reason.testing'
+
+function inputSection() {
+  return within(screen.getByRole('heading', { name: /^Inputs$/ }).closest('section')!)
+}
 
 function wrapperRadio(group: string, option: string) {
   return within(screen.getByRole('radiogroup', { name: group }))
@@ -1244,28 +1249,43 @@ describe('ControllerProfilePage', () => {
       .toBeDisabled()
   })
 
-  it('keys ragged input columns to the center pane instead of the viewport (#772)', () => {
-    const profile = seedProfile()
+  it('shows one chip per pin in order and lists only free pins', () => {
+    const base = seedProfile()
+    const front = { id: 'front', pin: 34, signal: 'analog' as const, smoothing: 0.2, fallback: 0, invert: false }
     useControllerProfileStore.setState({
       profiles: [{
-        ...profile,
-        inputs: [{
-          id: 'brightness-pot',
-          pin: 33,
-          signal: 'analog',
-          smoothing: 0.2,
-          fallback: 0.5,
-          invert: false,
-        }],
+        ...base,
+        inputs: [{ ...front, id: 'back', pin: 36 }, front],
+        globalTransforms: [{ id: 'tempo', type: 'slow-mo', enabled: true, inputId: front.id }],
       }],
     })
-
     render(<ControllerProfilePage profileId="ctrl-1" />)
 
-    expect(screen.getByTestId('controller-profile-input-columns-container'))
-      .toHaveClass('controller-profile-input-columns-container')
-    expect(screen.getByTestId('controller-profile-input-columns'))
-      .toHaveClass('controller-profile-input-columns')
+    const inputs = inputSection()
+    const frontChip = inputs.getByRole('button', { name: /^IO34$/ })
+    const backChip = inputs.getByRole('button', { name: /^IO36$/ })
+    const add = inputs.getByRole('button', { name: 'Add input' })
+    expect(inputs.getAllByRole('button').map((button) => button.textContent)).toEqual(['IO34', 'IO36', 'Add input'])
+    expect(frontChip).toHaveAttribute('data-input-used', 'true')
+    expect(backChip).toHaveAttribute('data-input-used', 'false')
+
+    fireEvent.click(add)
+    const picker = inputs.getByRole('group', { name: 'Pin for the new input' })
+    expect(within(picker).getAllByRole('button').map((button) => button.textContent)).toEqual(['IO33', 'IO35', 'IO39', 'Cancel'])
+    fireEvent.click(within(picker).getByRole('button', { name: 'Cancel' }))
+    expect(add).toHaveFocus()
+
+    fireEvent.click(frontChip)
+    expect(frontChip).toHaveAttribute('aria-expanded', 'true')
+    expect(within(inputs.getByRole('combobox', { name: 'IO34 pin' })).getAllByRole('option').map((option) => option.textContent))
+      .toEqual(['IO33', 'IO34', 'IO35', 'IO39'])
+    fireEvent.click(backChip)
+    expect(frontChip).toHaveAttribute('aria-expanded', 'false')
+    expect(backChip).toHaveAttribute('aria-expanded', 'true')
+    expect(inputs.getAllByRole('combobox')).toHaveLength(1)
+    expect(inputs.getByRole('combobox', { name: 'IO36 pin' })).toBeInTheDocument()
+    fireEvent.click(backChip)
+    expect(inputs.queryByRole('combobox')).not.toBeInTheDocument()
   })
 
   it('shows the durable installed-map snapshot while the Controller is offline', () => {
@@ -1307,7 +1327,7 @@ describe('ControllerProfilePage', () => {
     expect(mapLabel.parentElement).toHaveTextContent('Map-')
   })
 
-  it('keeps set-once physical parameters behind Adjust and persists inversion (#772)', async () => {
+  it('keeps tuning behind the chip and persists inversion', async () => {
     const profile = seedProfile()
     useControllerProfileStore.setState({
       profiles: [{
@@ -1325,14 +1345,9 @@ describe('ControllerProfilePage', () => {
 
     render(<ControllerProfilePage profileId="ctrl-1" />)
 
-    // The resting card states what the input is and what it does, not its knobs.
-    expect(screen.getByRole('heading', { name: 'IO33' })).toBeInTheDocument()
-    expect(screen.getByText('analog')).toBeInTheDocument()
-    expect(screen.getByText('smooth 20%')).toBeInTheDocument()
-    expect(screen.getByText('fallback 50%')).toBeInTheDocument()
+    const chip = inputSection().getByRole('button', { name: /^IO33$/ })
     expect(screen.queryByRole('checkbox', { name: 'IO33 invert' })).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Adjust IO33' }))
+    fireEvent.click(chip)
 
     const invert = screen.getByRole('checkbox', { name: 'IO33 invert' })
     expect(invert).not.toBeChecked()
@@ -1340,11 +1355,11 @@ describe('ControllerProfilePage', () => {
 
     await waitFor(() => {
       expect(useControllerProfileStore.getState().profiles[0].inputs[0].invert).toBe(true)
-      expect(screen.getAllByText('1 -> 0').length).toBeGreaterThan(0)
+      expect(invert).toBeChecked()
     })
   })
 
-  it('creates a per-Pattern use inside the input that drives it (#772)', async () => {
+  it('creates a binding only after choosing an installed managed Pattern', async () => {
     const base = seedProfile()
     const profile = {
       ...base,
@@ -1415,12 +1430,14 @@ describe('ControllerProfilePage', () => {
 
     expect(wrapperRadio('Brightness', 'IO36')).toBeChecked()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Use IO36 for one Pattern' }))
+    const add = screen.getByRole('button', { name: 'Add binding' })
+    await waitFor(() => expect(add).toBeEnabled())
+    fireEvent.click(add)
     expect(useControllerProfileStore.getState().profiles[0].patternBindings).toEqual([])
     expect(scheduleReconciliation).not.toHaveBeenCalled()
 
-    const pattern = await screen.findByRole('combobox', { name: 'Pattern for IO36' })
-    expect(screen.getByRole('button', { name: 'Cancel new use for IO36' })).toBeInTheDocument()
+    const pattern = await screen.findByRole('combobox', { name: 'Pattern for new binding' })
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
     expect(pattern).toHaveTextContent('Line Dancer')
     expect(pattern).not.toHaveTextContent('Foreign pattern')
     expect(pattern).not.toHaveTextContent('DEV_MISSING')
@@ -1435,16 +1452,22 @@ describe('ControllerProfilePage', () => {
     })
 
     expect(wrapperRadio('Brightness', 'IO36')).toBeChecked()
-    expect(screen.getByText('Line Dancer')).toBeInTheDocument()
-    expect(screen.getByText(/drives exported slider/)).toBeInTheDocument()
-    expect(screen.getByText('sliderSpeed')).toBeInTheDocument()
-    expect(screen.queryByText('Brightness override')).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Line Dancer use of IO36' }))
+    expect(screen.getByText('no bright')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Binding target name' })).toHaveValue('sliderSpeed')
     expect(screen.getByRole('combobox', { name: 'Binding Pattern' })).toHaveTextContent('Line Dancer')
+    const kind = screen.getByRole('combobox', { name: 'Binding target kind' })
+    const target = () => useControllerProfileStore.getState().profiles[0].patternBindings[0].target
+    await act(async () => { fireEvent.change(kind, { target: { value: 'call-function' } }) })
+    expect(target()).toEqual({ kind: 'call-function', name: 'sliderSpeed' })
+    expect(screen.queryByRole('textbox', { name: 'Binding minimum' })).not.toBeInTheDocument()
+    await act(async () => { fireEvent.change(kind, { target: { value: 'assign-variable' } }) })
+    expect(target()).toEqual({ kind: 'assign-variable', name: 'sliderSpeed', min: 0, max: 1 })
+    for (const field of ['minimum', 'maximum', 'quantize']) {
+      expect(screen.getByRole('textbox', { name: `Binding ${field}` })).toBeInTheDocument()
+    }
   })
 
-  it('opens the owning Pattern-use editor directly from an invalid use (#772)', () => {
+  it('keeps offline Pattern identity and an invalid variable range in its binding row', () => {
     const base = seedProfile()
     useControllerProfileStore.setState({
       profiles: [{
@@ -1481,20 +1504,51 @@ describe('ControllerProfilePage', () => {
 
     const issue = screen.getByText(/assignment min must be less than max/)
     expect(issue.closest('article')).toContainElement(screen.getByText('Line Dancer'))
-    fireEvent.click(screen.getByRole('button', { name: 'Fix Line Dancer use of IO36' }))
+    expect(screen.getByRole('combobox', { name: 'Binding Pattern' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Add binding' })).toBeDisabled()
     expect(screen.getByRole('textbox', { name: 'Binding minimum' })).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Binding maximum' })).toBeInTheDocument()
   })
 
-  it('no longer presents a separate Pattern bindings or Global transforms section (#772)', () => {
+  it('puts Pattern bindings after Wrappers and omits retired input-card controls', () => {
     seedProfile()
 
     render(<ControllerProfilePage profileId="ctrl-1" />)
 
-    expect(screen.queryByRole('heading', { name: 'Pattern bindings' })).not.toBeInTheDocument()
+    expect(within(screen.getByTestId('controller-profile-page')).getAllByRole('heading').map((heading) => heading.textContent))
+      .toEqual(['Inputs', 'Wrappers', 'Pattern bindings', 'Last generated artifact'])
+    expect(screen.queryByText('Nothing yet')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Use .* for one Pattern/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Global transforms' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Add binding' })).not.toBeInTheDocument()
     expect(screen.queryByRole('combobox', { name: 'Hardware brightness input' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['slow-mo', 'no slow-mo'],
+    ['dreamy', 'no dreamy'],
+    ['hardware-brightness', 'no bright'],
+    [null, null],
+  ] as const)('shows exact displacement for %s and no note for the other input', (use, note) => {
+    const base = seedProfile()
+    const left = { id: 'left', pin: 34, signal: 'analog' as const, smoothing: 0.2, fallback: 0, invert: false }
+    const globalTransforms: ControllerProfile['globalTransforms'] = use === 'hardware-brightness'
+      ? [{ id: 'bright', type: use, enabled: true, inputId: left.id, mode: 'multiply-output', mixinId: 'builtin:hardware-brightness' }]
+      : use ? [{ id: use, type: use, enabled: true, inputId: left.id }] : []
+    useControllerProfileStore.setState({ profiles: [{
+      ...base,
+      inputs: [left, { ...left, id: 'right', pin: 36 }],
+      globalTransforms,
+      patternBindings: ['left', 'right'].map((id) => ({
+        id, inputId: id, patternId: id, target: { kind: 'call-function', name: 'trigger' },
+      })),
+    }] })
+    render(<ControllerProfilePage profileId="ctrl-1" />)
+    const bindings = within(screen.getByRole('heading', { name: 'Pattern bindings' }).closest('section')!)
+    const notes = bindings.queryAllByText(/^no (slow-mo|dreamy|bright)$/)
+    expect(notes.map((item) => item.textContent)).toEqual(note ? [note] : [])
+    expect(bindings.getAllByRole('combobox', { name: 'Binding input' }).map((field) => (field as HTMLSelectElement).value))
+      .toEqual(['left', 'right'])
   })
 
   it('mentions zones nowhere on the Controller profile page (#775)', () => {
@@ -1528,7 +1582,7 @@ describe('ControllerProfilePage', () => {
     })
 
     render(<ControllerProfilePage profileId="ctrl-1" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Adjust IO33' }))
+    fireEvent.click(inputSection().getByRole('button', { name: /^IO33$/ }))
 
     expect(screen.queryByRole('combobox', { name: 'IO33 role' })).not.toBeInTheDocument()
     expect(screen.queryByText('Role')).not.toBeInTheDocument()
@@ -1568,27 +1622,28 @@ describe('ControllerProfilePage', () => {
         .toMatchObject({ enabled: true, inputId: 'pot0' })
     })
     expect(wrapperRadio('Brightness', 'IO33')).toBeChecked()
-    expect(within(screen.getByRole('heading', { name: 'IO33' }).closest('article')!)
-      .queryByText('Brightness')).not.toBeInTheDocument()
+    expect(screen.getByText('no bright')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Bind input|Unbind|for a Wrapper|skipped for/i })).not.toBeInTheDocument()
     expect(useControllerProfileStore.getState().profiles[0].patternBindings).toEqual([
       { id: 'b1', patternId: 'pat-line', inputId: 'pot0', target: { kind: 'call-function', name: 'triggerBurst' } },
     ])
   })
 
-  it('offers only IO33 on a pre-3.5 board and disables Add once that pin is occupied', async () => {
+  it('offers only IO33 on a pre-3.5 board and hides Add once that pin is occupied', async () => {
     const base = seedProfile()
     useControllerProfileStore.setState({
       profiles: [{ ...base, board: { ...base.board, hardwareRevision: 3.4 } }],
     })
 
     render(<ControllerProfilePage profileId="ctrl-1" />)
-    const add = screen.getByRole('button', { name: 'Add input' })
-    await act(async () => { fireEvent.click(add) })
-    const card = within(screen.getByRole('heading', { name: 'IO33' }).closest('article')!)
-    expect(add).toBeDisabled()
+    const card = inputSection()
+    fireEvent.click(card.getByRole('button', { name: 'Add input' }))
+    const pins = within(card.getByRole('group', { name: 'Pin for the new input' }))
+    expect(pins.getAllByRole('button').map((button) => button.textContent)).toEqual(['IO33', 'Cancel'])
+    await act(async () => { fireEvent.click(pins.getByRole('button', { name: 'IO33' })) })
+    expect(card.queryByRole('button', { name: 'Add input' })).not.toBeInTheDocument()
     expect(card.queryByRole('textbox', { name: /input name/ })).not.toBeInTheDocument()
-    fireEvent.click(card.getByRole('button', { name: 'Adjust IO33' }))
+    fireEvent.click(card.getByRole('button', { name: /^IO33$/ }))
     expect(within(card.getByRole('combobox', { name: 'IO33 pin' })).getAllByRole('option').map((option) => option.textContent))
       .toEqual(['IO33'])
     expect(card.queryByRole('combobox', { name: /signal/i })).not.toBeInTheDocument()
@@ -1669,15 +1724,19 @@ describe('ControllerProfilePage', () => {
 
     // The installed-Pattern choices offered for a new use are exactly what the
     // completed bindings read found, so they are what this connection knows.
-    fireEvent.click(screen.getByLabelText('Use IO33 for one Pattern'))
-    expect(await screen.findByText('Choose an installed managed Pattern')).toBeInTheDocument()
+    const add = screen.getByRole('button', { name: 'Add binding' })
+    await waitFor(() => expect(add).toBeEnabled())
+    fireEvent.click(add)
+    const draft = screen.getByRole('combobox', { name: 'Pattern for new binding' })
+    expect(within(draft).getByRole('option', { name: 'Line Dancer' })).toBeInTheDocument()
     const retainedPrograms = useControllerPanelStore.getState().programsByController['192.168.8.224']
 
     // Disconnect. The entry goes; the bindings the page already read do not.
     act(() => {
       useControllerStore.setState({ activeIp: null, controllers: {} })
     })
-    expect(screen.getByText('Connect this Controller to add a use')).toBeInTheDocument()
+    expect(add).toBeDisabled()
+    expect(screen.queryByRole('combobox', { name: 'Pattern for new binding' })).not.toBeInTheDocument()
 
     // Reconnect to the same Controller, same retained program list. Every value
     // the page used to key the old read is identical again — only the
@@ -1689,14 +1748,14 @@ describe('ControllerProfilePage', () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(bindingReadIndex).toBe(2)
-    expect(screen.getByText('No managed saved Patterns are installed')).toBeInTheDocument()
+    expect(add).toBeDisabled()
 
     // The replacement never resolves, so the page never regains an answer.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10))
     })
-    expect(screen.getByText('No managed saved Patterns are installed')).toBeInTheDocument()
-    expect(screen.queryByText('Choose an installed managed Pattern')).not.toBeInTheDocument()
+    expect(add).toBeDisabled()
+    expect(screen.queryByRole('combobox', { name: 'Pattern for new binding' })).not.toBeInTheDocument()
   })
 
   it('keeps input actions focusable and exposes native checkbox semantics (#772)', async () => {
@@ -1730,12 +1789,12 @@ describe('ControllerProfilePage', () => {
         .toMatchObject({ enabled: true })
     })
 
-    const adjust = screen.getByRole('button', { name: 'Adjust IO33' })
+    const adjust = inputSection().getByRole('button', { name: /^IO33$/ })
     adjust.focus()
     expect(adjust).toHaveFocus()
     fireEvent.click(adjust)
     expect(screen.getByRole('combobox', { name: 'IO33 pin' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Done adjusting IO33' })).toBeInTheDocument()
+    expect(adjust).toHaveAttribute('aria-expanded', 'true')
   })
 
   it('offers four labelled Wrapper groups on an empty profile (#1300)', async () => {
@@ -1753,6 +1812,10 @@ describe('ControllerProfilePage', () => {
     }
     fireEvent.click(screen.getByRole('button', { name: 'Add an input' }))
     expect(screen.getByRole('button', { name: 'Add input' })).toHaveFocus()
+    fireEvent.click(screen.getByRole('button', { name: 'Add an input' }))
+    expect(screen.getByRole('button', { name: 'Add input' })).toHaveAttribute('aria-expanded', 'true')
+    expect(useControllerProfileStore.getState().profiles[0].inputs).toEqual([])
+    fireEvent.click(within(screen.getByRole('group', { name: 'Pin for the new input' })).getByRole('button', { name: 'IO34' }))
     await waitFor(() => expect(useControllerProfileStore.getState().profiles[0].inputs).toHaveLength(1))
     expect(screen.queryByRole('button', { name: 'Add an input' })).not.toBeInTheDocument()
   })

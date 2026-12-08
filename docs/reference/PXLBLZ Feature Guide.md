@@ -323,23 +323,28 @@ device id and editable even offline. It shows the MAC address alongside IP
 and firmware, so identically named Controllers can be told apart. It is where
 hardware knowledge lives:
 
+- **Inputs.** Each potentiometer appears as a chip labeled by its analog
+  pin, in pin order. A chip is amber when its input is in use and grey
+  otherwise. **Add input** lets you choose a free analog pin and disappears
+  when none are free. Select a chip to tune Pin, Smoothing, Fallback and
+  Invert, or remove that input and its Pattern bindings.
 - **Wrappers.** The Controller profile always shows Slow-mo, Dreamy,
   Brightness and Power limit. Choose **Off**, **Slider** or an input pin
   for Slow-mo and Dreamy. **Slider** adds a native Pixelblaze slider to each
   saved Pattern it fits. Choosing a pin puts it in place of the slider
   in the Controller panel. Brightness offers **Off** or a pin. When there
-  are no inputs, **Add an input** activates **Add input** in Inputs.
+  are no inputs, **Add an input** opens the pin picker in Inputs. Picking
+  an occupied pin moves it to the new Wrapper. Its previous Wrapper falls
+  back to **Slider** for Slow-mo or Dreamy, or **Off** for Brightness.
+  Removing the assigned input has the same fallback.
   Power limit offers **Off** or **On** and keeps its fixed cap and
   supply-budget settings. Studio Patterns and exports keep their authored source.
-- **Inputs.** Each potentiometer has one card labeled by its analog pin.
-  **Add input** picks the lowest free pin and is unavailable when all are
-  taken. **Adjust** offers the current pin and any free analog pins.
-  Pick a pin in its Wrapper row to assign it. Picking an occupied pin moves
-  it to the new Wrapper. Its previous Wrapper falls back to **Slider** for
-  Slow-mo or Dreamy, or **Off** for Brightness. A Pattern binding on the
-  same input takes precedence for that
-  Pattern and keeps its timing slider. Removing an input also turns off any
-  Brightness it drove. Slow-mo and Dreamy return to their sliders.
+- **Pattern bindings.** Choose an installed Pattern on a connected
+  Controller to bind one of its own Controls to an input. Change the
+  selected input to move the binding. If the input also drives a Wrapper,
+  the row shows **no slow-mo**, **no dreamy** or **no bright**. The input
+  drives the Pattern's own Control there instead. Slow-mo and Dreamy
+  remain applied with their sliders.
 - **Saved by PXLBLZ.** The profile counts saved Patterns and Shows in one
   heading, with one update line above the **Patterns** and **Shows** groups.
   **Other Patterns** lists the remaining programs. The running row has a green

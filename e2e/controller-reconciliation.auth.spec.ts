@@ -288,6 +288,211 @@ async function profileTestSource(page: Page, id: string) {
 }
 
 for (const width of [1440, 420]) {
+  test(`Input chips and bindings round-trip at ${width}px (#1301)`, async ({ page }) => {
+    test.setTimeout(60_000)
+    const errors: string[] = []
+    page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
+    page.on('pageerror', (error) => errors.push(error.message))
+    const source = 'var level = 0\nexport function sliderSpeed(v) { level = v }\nexport function render(i) { rgb(level, 0.3, 0.1) }'
+    const installed = managed.map((program) => ({ ...program, source }))
+    await page.setViewportSize({ width, height: 1000 })
+    await seed(page, profile, installed)
+
+    const surface = page.getByTestId('controller-profile-page')
+    const section = (name: string) => surface.locator('section').filter({ has: page.getByRole('heading', { name, exact: true }) })
+    const inputs = section('Inputs')
+    const bindings = section('Pattern bindings')
+    const chip = (pin: number) => inputs.getByRole('button', { name: `IO${pin}`, exact: true })
+    const add = inputs.getByRole('button', { name: 'Add input', exact: true })
+    const picker = inputs.getByRole('group', { name: 'Pin for the new input' })
+    const addBinding = bindings.getByRole('button', { name: 'Add binding' })
+    const apiPath = `/api/controllers/${profile.id}`
+    const readProfile = async () => {
+      const response = await page.context().request.get(apiPath)
+      expect(response.ok()).toBe(true)
+      const { controller: { updatedAt: _updatedAt, ...stored } } = await response.json() as { controller: ControllerProfile }
+      return stored
+    }
+    let expected = await readProfile()
+    const checkProfile = async (changes: Partial<ControllerProfile> = {}) => {
+      expected = { ...expected, ...changes }
+      await expect.poll(readProfile).toEqual(expected)
+    }
+    const capture = async (state: string, anchor: Locator) => {
+      const directory = process.env.PXLBLZ_1301_UI_PROOF_DIR
+      if (directory) {
+        await anchor.scrollIntoViewIfNeeded()
+        await page.screenshot({ path: `${directory}/1301-${width}-${state}.png`, animations: 'disabled' })
+      }
+    }
+    await expect(add).toBeVisible()
+    await expect(addBinding).toHaveCount(0)
+    await capture('empty', inputs)
+    for (const [index, pin] of [34, 36, 33, 35, 39].entries()) {
+      await add.press('Space')
+      if (index === 0) {
+        await expect(picker.getByRole('button')).toHaveText(['IO33', 'IO34', 'IO35', 'IO36', 'IO39', 'Cancel'])
+        await checkProfile()
+        await capture('picker', inputs)
+      }
+      await picker.getByRole('button', { name: `IO${pin}`, exact: true }).click()
+      await checkProfile({ inputs: [...expected.inputs, {
+        id: `input${index}`, pin, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: false,
+      }] })
+    }
+    await expect(add).toHaveCount(0)
+    await expect(addBinding).toBeDisabled()
+
+    await chip(34).press('Enter')
+    await expect(chip(34)).toHaveAttribute('aria-expanded', 'true')
+    await chip(36).click()
+    await expect(chip(34)).toHaveAttribute('aria-expanded', 'false')
+    await expect(inputs.getByRole('combobox', { name: / pin$/ })).toHaveAccessibleName('IO36 pin')
+    await chip(34).press('Space')
+    const openedPin = inputs.getByRole('combobox', { name: / pin$/ })
+    await expect(openedPin).toHaveAccessibleName('IO34 pin')
+    await expect(openedPin.getByRole('option')).toHaveText(['IO34'])
+    await capture('tuning', inputs)
+    const tune = (changes: Partial<ControllerProfile['inputs'][number]>) => checkProfile({
+      inputs: expected.inputs.map((input) => input.id === 'input0' ? { ...input, ...changes } : input),
+    })
+    for (const [field, value] of [['smoothing', 30], ['fallback', 60]] as const) {
+      const number = inputs.getByRole('textbox', { name: `IO34 ${field}` })
+      await number.fill(String(value))
+      await number.press('Tab')
+      await expect(inputs.getByRole('button', { name: `Apply IO34 ${field}` })).toBeFocused()
+      await page.keyboard.press('Enter')
+      await tune({ [field]: value / 100 })
+    }
+    await inputs.getByRole('checkbox', { name: 'IO34 invert' }).check()
+    await tune({ invert: true })
+    await chip(34).press('Space')
+    await expect(inputs.getByRole('combobox')).toHaveCount(0)
+
+    const runs = await observeRunStarts(page)
+    const active = () => page.evaluate(() => (window as unknown as { __reconciliationActiveRuns: number }).__reconciliationActiveRuns)
+    const ready = page.getByTestId('controller-saved-programs-pane').getByText('2 of 2 up to date', { exact: true })
+    const waitForRun = async (count?: number) => {
+      if (count !== undefined) await expect.poll(runs).toBe(count)
+      await expect.poll(active).toBe(0)
+      await expect(ready).toBeVisible()
+    }
+    await connectFixture(page)
+    await waitForRun(1)
+    // The connection persists newly observed hardware facts. Keep the same
+    // editing oracle while taking a new durable baseline for those facts.
+    const live = await readProfile()
+    for (const field of ['inputs', 'globalTransforms', 'patternBindings'] as const) expect(live[field]).toEqual(expected[field])
+    expected = live
+    const patches: Array<{ accepted: boolean; changed: string[] }> = []
+    page.on('response', (response) => {
+      const request = response.request()
+      if (request.method() !== 'PATCH' || new URL(response.url()).pathname !== apiPath) return
+      const modified = request.postDataJSON() as Partial<ControllerProfile>
+      const changed = ['inputs', 'patternBindings', 'globalTransforms'].filter((field) => Object.hasOwn(modified, field))
+      if (changed.length > 0) patches.push({ accepted: response.ok(), changed })
+    })
+
+    const slow = { id: 'slow-mo', type: 'slow-mo', enabled: true } as const
+    await wrapperRadio(surface, 'Slow-mo', 'IO34').click()
+    await expect(wrapperRadio(surface, 'Slow-mo', 'IO34')).toBeChecked()
+    await checkProfile({ globalTransforms: [...expected.globalTransforms, { ...slow, inputId: 'input0' }] })
+    await waitForRun(2)
+    const createBinding = async (index: number, inputId: string) => {
+      await addBinding.click()
+      await bindings.getByRole('combobox', { name: 'Input for new binding' }).selectOption(inputId)
+      await bindings.getByRole('combobox', { name: 'Pattern for new binding' }).selectOption(installed[index].binding!)
+      await checkProfile({ patternBindings: [...expected.patternBindings, {
+        id: `binding${expected.patternBindings.length}`, inputId, patternId: installed[index].binding!,
+        target: { kind: 'call-exported-slider', name: 'sliderSpeed' },
+      }] })
+    }
+    const samplers = async (boundPin: number, slowMoSlider: boolean, wrapperPin = 34) => {
+      const [bound, other] = await Promise.all(installed.map(({ id }) => profileTestSource(page, id)))
+      const drivenValue = bound.match(/^[ \t]+sliderSpeed\((\w+)\)/m)?.[1]
+      expect(drivenValue).toBeDefined()
+      expect(bound).toContain(`var raw = analogRead(${boundPin})`)
+      expect(bound).toContain(`${drivenValue} = ${drivenValue} + (raw - ${drivenValue})`)
+      expect(bound.includes('export function sliderSlowMo')).toBe(slowMoSlider)
+      expect(other).toContain(`analogRead(${wrapperPin})`)
+      expect(other).not.toContain('export function sliderSlowMo')
+    }
+    await createBinding(0, 'input0')
+    await waitForRun(3)
+    await samplers(34, true)
+    const unaffected = (await relay(page, 'savedBytes'))[installed[1].id]
+    await expect(bindings.getByText('no slow-mo')).toBeVisible()
+    await expect(inputs.locator('button[data-input-used]')).toHaveText(['IO33', 'IO34', 'IO35', 'IO36', 'IO39'])
+    await expect(chip(34)).toHaveAttribute('data-input-used', 'true')
+    await expect(chip(36)).toHaveAttribute('data-input-used', 'false')
+    await expect.poll(() => surface.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
+    await capture('binding', bindings)
+
+    const field = bindings.getByRole('combobox', { name: 'Binding input', exact: true })
+    for (const [inputId, pin, run] of [['input1', 36, 4], ['input0', 34, 5]] as const) {
+      const before = patches.length
+      await field.selectOption(inputId)
+      await checkProfile({ patternBindings: [{ ...expected.patternBindings[0], inputId }] })
+      await waitForRun(run)
+      expect(patches.slice(before)).toEqual([{ accepted: true, changed: ['patternBindings'] }])
+      await expect(bindings.getByText('no slow-mo')).toHaveCount(inputId === 'input0' ? 1 : 0)
+      await samplers(pin, inputId === 'input0')
+      expect((await relay(page, 'savedBytes'))[installed[1].id]).toBe(unaffected)
+    }
+
+    // Free a destination, then change the pin of the referenced input.
+    await chip(39).click()
+    await inputs.getByRole('button', { name: 'Remove IO39' }).click()
+    await checkProfile({ inputs: expected.inputs.filter(({ pin }) => pin !== 39) })
+    await waitForRun()
+    let previous = await runs()
+    await chip(34).click()
+    await expect(openedPin).toHaveAccessibleName('IO34 pin')
+    await openedPin.selectOption('39')
+    await tune({ pin: 39 })
+    await waitForRun(previous + 1)
+    await samplers(39, true, 39)
+
+    previous = await runs()
+    await createBinding(1, 'input0')
+    await waitForRun(previous + 1)
+    await expect(bindings.getByText('no slow-mo')).toHaveCount(2)
+    const before = patches.length
+    previous = await runs()
+    await inputs.getByRole('button', { name: 'Remove IO39' }).click()
+    await checkProfile({
+      inputs: expected.inputs.filter(({ id }) => id !== 'input0'),
+      globalTransforms: [...profile.globalTransforms, slow],
+      patternBindings: [],
+    })
+    await waitForRun(previous + 1)
+    expect(patches.slice(before)).toEqual([{ accepted: true, changed: ['inputs', 'patternBindings', 'globalTransforms'] }])
+    await expect(wrapperRadio(surface, 'Slow-mo', 'Slider')).toBeChecked()
+    await expect(field).toHaveCount(0)
+
+    previous = await runs()
+    await wrapperRadio(surface, 'Brightness', 'IO36').click()
+    await expect(wrapperRadio(surface, 'Brightness', 'IO36')).toBeChecked()
+    await checkProfile({ globalTransforms: [...expected.globalTransforms, {
+      id: 'hardware-brightness', type: 'hardware-brightness', enabled: true,
+      inputId: 'input1', mixinId: 'builtin:hardware-brightness', mode: 'multiply-output',
+    }] })
+    await waitForRun(previous + 1)
+    await createBinding(0, 'input1')
+    await waitForRun(previous + 2)
+    await expect(bindings.getByText('no bright')).toBeVisible()
+    const [withoutBrightness, withBrightness] = await Promise.all(installed.map(({ id }) => profileTestSource(page, id)))
+    expect(withoutBrightness).toContain('analogRead(36)')
+    expect(withoutBrightness).not.toContain('__px_hardwareBrightnessRgb')
+    expect(withBrightness).toContain('analogRead(36)')
+    expect(withBrightness).toContain('__px_hardwareBrightnessRgb')
+    expect(await surface.innerText()).not.toMatch(/Nothing yet|Use for one Pattern/)
+    expect(errors).toEqual([])
+  })
+}
+
+for (const width of [1440, 420]) {
   test(`Wrapper choices keep one owner and one rewrite at ${width}px (#1300)`, async ({ page }) => {
     test.setTimeout(60_000)
     const errors: string[] = []
@@ -332,6 +537,8 @@ for (const width of [1440, 420]) {
     await expect(addCue).toBeFocused()
     await page.keyboard.press('Space')
     await expect(add).toBeFocused()
+    expect((await stored()).inputs).toEqual([])
+    await surface.getByRole('group', { name: 'Pin for the new input' }).getByRole('button', { name: 'IO33', exact: true }).click()
     await expect.poll(async () => (await stored()).inputs.map(({ pin }) => pin)).toEqual([33])
 
     const dial = (id: string, pin: number) => ({ id, pin, signal: 'analog' as const, smoothing: 0.2, fallback: 0, invert: false })
@@ -346,7 +553,8 @@ for (const width of [1440, 420]) {
 
     // Brightness is absent in the legacy record, but choosing a pin creates it.
     await expect(checked('Brightness')).toHaveAccessibleName('Off')
-    await radio('Brightness', 'IO36').check()
+    await radio('Brightness', 'IO36').click()
+    await expect(radio('Brightness', 'IO36')).toBeChecked()
     const brightness = {
       id: 'hardware-brightness', type: 'hardware-brightness', enabled: true,
       inputId: 'back', mixinId: 'builtin:hardware-brightness', mode: 'multiply-output',
@@ -441,9 +649,10 @@ for (const width of [1440, 420]) {
     if (width === 420) {
       for (const pin of [33, 35, 39]) {
         await add.click()
+        await surface.getByRole('group', { name: 'Pin for the new input' }).getByRole('button', { name: `IO${pin}`, exact: true }).click()
         await expect(radio('Slow-mo', `IO${pin}`)).toBeVisible()
       }
-      await expect(add).toBeDisabled()
+      await expect(add).toHaveCount(0)
       await expect.poll(() => page.evaluate(() =>
         document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
       await expect.poll(() => surface.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
@@ -598,19 +807,19 @@ for (const width of [1440, 641]) {
     await expect(firstSkipped).toBeFocused()
 
     if (desktop) {
-      await pick('Slow-mo', 'Slider').focus()
+      await profilePage.getByRole('button', { name: 'IO36', exact: true }).focus()
       const visited: string[] = []
       for (let index = 0; index < 45 && !visited.includes('saved'); index += 1) {
         const section = await page.evaluate(() => {
           const active = document.activeElement
           if (active?.closest('[data-testid="controller-saved-programs-pane"] tbody tr')) return 'saved'
           const heading = active?.closest('section')?.querySelector('h2')
-          return heading?.textContent === 'Wrappers' ? 'wrappers' : heading?.textContent === 'Inputs' ? 'inputs' : ''
+          return heading && ['Inputs', 'Wrappers', 'Pattern bindings'].includes(heading.textContent ?? '') ? heading.textContent : ''
         })
         if (section && visited.at(-1) !== section) visited.push(section)
         await page.keyboard.press('Tab')
       }
-      expect(visited).toEqual(['wrappers', 'inputs', 'saved'])
+      expect(visited).toEqual(['Inputs', 'Wrappers', 'Pattern bindings', 'saved'])
     }
     for (const surface of [profilePage, pane]) {
       await expect.poll(() => surface.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0)
@@ -961,7 +1170,7 @@ for (const width of [1440, 641]) {
 
     const afterBindSaves = await saves()
     const beforeSample = await runStarts()
-    await page.getByRole('button', { name: 'Adjust IO33' }).click()
+    await page.getByTestId('controller-profile-page').getByRole('button', { name: 'IO33', exact: true }).click()
     await page.getByRole('checkbox', { name: 'IO33 invert' }).check()
     await waitForRun(beforeSample)
     // Embers opts out of the Wrapper input but its own Control still samples it.
@@ -1137,17 +1346,18 @@ for (const width of [1440, 420]) {
     await capture(page, 'panel')
   })
 
-  test(`#1299 edits pin cards and removes the Brightness driver at ${width}px`, async ({ page }) => {
+  test(`#1299 edits pin chips and removes the Brightness driver at ${width}px`, async ({ page }) => {
     const legacy = prePinLabelProfile('brightness')
     const request = page.context().request
     expect((await request.post('/api/controllers', { data: legacy })).ok()).toBe(true)
     await page.setViewportSize({ width, height: 960 })
     await page.goto(`studio/controllers/${legacy.id}`)
     const profilePage = page.getByTestId('controller-profile-page')
-    const dial = profilePage.getByRole('article').filter({ has: page.getByRole('heading', { name: 'IO34', exact: true }) })
-    await expect(dial.getByRole('heading', { name: 'IO34' })).toBeVisible()
+    const dial = profilePage.locator('section').filter({ has: page.getByRole('heading', { name: 'Inputs', exact: true }) })
+    const chip = dial.getByRole('button', { name: 'IO34', exact: true })
+    await expect(chip).toBeVisible()
     await expect(dial.getByRole('textbox', { name: /input name/i })).toHaveCount(0)
-    await dial.getByRole('button', { name: 'Adjust IO34' }).click()
+    await chip.click()
     const pinField = dial.getByRole('combobox', { name: / pin$/ })
     await expect(pinField).toHaveAccessibleName('IO34 pin')
     await expect(pinField.getByRole('option')).toHaveText(['IO33', 'IO34', 'IO35', 'IO39'])
@@ -1159,7 +1369,7 @@ for (const width of [1440, 420]) {
     await capture(page, 'pin-field')
 
     await dial.getByRole('button', { name: 'Remove IO34' }).click()
-    await expect(dial).toHaveCount(0)
+    await expect(chip).toHaveCount(0)
     const reloadProfile = async () => {
       const response = await request.get(`/api/controllers/${legacy.id}`)
       expect(response.ok()).toBe(true)
@@ -1172,13 +1382,16 @@ for (const width of [1440, 420]) {
       globalTransforms: [{ ...brightness, enabled: false, inputId: '' }],
     })
     await page.reload()
-    await expect(profilePage.getByRole('heading', { name: 'IO36', exact: true })).toBeVisible()
+    await expect(dial.getByRole('button', { name: 'IO36', exact: true })).toBeVisible()
     await expect(wrapperRadio(profilePage, 'Brightness', 'Off')).toBeChecked()
     await expect(page.getByTestId('controller-profile-save-failure')).toHaveCount(0)
     await capture(page, 'brightness-off')
   })
 
   test(`#1299 offers a pin repair only when it can save at ${width}px`, async ({ page }) => {
+    const errors: string[] = []
+    page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
+    page.on('pageerror', (error) => errors.push(error.message))
     const input = { signal: 'analog' as const, smoothing: 0.2, fallback: 0, invert: false }
     const first = { ...input, id: 'first', pin: 33 }
     const second = { ...input, id: 'second', pin: 34 }
@@ -1215,10 +1428,13 @@ for (const width of [1440, 420]) {
     await page.setViewportSize({ width, height: 960 })
     await page.goto(`studio/controllers/${fixture.id}`)
     const profilePage = page.getByTestId('controller-profile-page')
+    await profilePage.getByRole('button', { name: 'IO25', exact: true }).click()
     const move = profilePage.getByRole('button', { name: 'Move to IO34', exact: true })
     await expect(move).toBeVisible()
     await move.scrollIntoViewIfNeeded()
     await capture(page, 'pin-repair-offered')
+    const proofDirectory = process.env.PXLBLZ_1301_UI_PROOF_DIR
+    if (proofDirectory) await page.screenshot({ path: `${proofDirectory}/1301-${width}-repair.png`, animations: 'disabled' })
 
     const accepted = page.waitForResponse((response) => (
       response.request().method() === 'PATCH' && new URL(response.url()).pathname === apiPath
@@ -1230,7 +1446,7 @@ for (const width of [1440, 420]) {
     expect((await readback.json() as { controller: ControllerProfile }).controller.inputs).toEqual(fixture.inputs)
     legacyInputs = undefined
     await page.reload()
-    const moved = profilePage.getByRole('heading', { name: 'IO34', exact: true })
+    const moved = profilePage.getByRole('button', { name: 'IO34', exact: true })
     await expect(moved).toBeVisible()
     await moved.scrollIntoViewIfNeeded()
     await expect(page.getByTestId('controller-profile-save-failure')).toHaveCount(0)
@@ -1238,14 +1454,20 @@ for (const width of [1440, 420]) {
 
     legacyInputs = fixture.inputs.map((entry) => ({ ...entry, pin: 25 }))
     await page.reload()
+    const chips = profilePage.getByRole('button', { name: 'IO25', exact: true })
+    await expect(chips).toHaveCount(2)
+    await chips.first().click()
+    await expect(profilePage.getByText(/uses IO25 for analog input/)).toHaveCount(1)
+    await chips.last().click()
     const duplicate = profilePage.getByText('IO25 is assigned to more than one input.', { exact: true })
     await expect(duplicate).toBeVisible()
-    await expect(profilePage.getByText(/uses IO25 for analog input/)).toHaveCount(2)
+    await expect(profilePage.getByText(/uses IO25 for analog input/)).toHaveCount(1)
     expect.soft(duplicateKeyWarnings).toEqual([])
     await expect(profilePage.getByRole('button', { name: /^Move to IO/ })).toHaveCount(0)
     expect(patches).toEqual([apiPath])
     await duplicate.scrollIntoViewIfNeeded()
     await capture(page, 'shared-pin-rejected')
+    expect(errors).toEqual([])
   })
 }
 

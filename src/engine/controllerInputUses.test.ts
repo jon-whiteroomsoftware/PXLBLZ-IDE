@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  controllerUseDetailText,
-  describeControllerInputChipsAndBindings,
   describeControllerInputUses,
   type ControllerInputCorrection,
-  type ControllerInputUse,
 } from './controllerInputUses'
 import {
   validateControllerProfile,
@@ -48,11 +45,7 @@ function profileWith(changes: Partial<ControllerProfile> = {}): ControllerProfil
   }
 }
 
-function useKinds(uses: ControllerInputUse[]): string[] {
-  return uses.map((use) => use.kind)
-}
-
-/** Apply an offered correction exactly as the input card does. */
+/** Apply an offered correction exactly as the tuning panel does. */
 function applyCorrection(
   profile: ControllerProfile,
   inputId: string,
@@ -91,7 +84,7 @@ describe('describeControllerInputUses', () => {
       })),
     })
     const original = structuredClone(profile)
-    const view = describeControllerInputChipsAndBindings(profile)
+    const view = describeControllerInputUses(profile)
     expect(view.inputs).toEqual([
       { inputId: 'pot0', pin: 'IO33', used: true, issues: [] },
       { inputId: 'slow', pin: 'IO34', used: true, issues: [] },
@@ -109,188 +102,11 @@ describe('describeControllerInputUses', () => {
     expect(profile).toEqual(original)
   })
 
-  it('describes the physical definition of every input without mutating the profile', () => {
-    const profile = profileWith()
-    const before = structuredClone(profile)
-
-    const view = describeControllerInputUses(profile)
-
-    expect(view.inputs).toHaveLength(1)
-    expect(view.inputs[0]).toMatchObject({
-      inputId: 'pot0',
-      pin: 'IO33',
-      physical: ['analog', 'smooth 20%', 'fallback 50%', '1 -> 0'],
-      state: 'live',
-    })
-    expect(profile).toEqual(before)
-  })
-
-  it('reports an enabled brightness transform as a use of the input it names', () => {
-    const view = describeControllerInputUses(profileWith())
-
-    expect(useKinds(view.inputs[0].uses)).toEqual(['brightness'])
-    expect(view.inputs[0].uses[0]).toMatchObject({
-      kind: 'brightness',
-      label: 'Brightness',
-      scope: 'every Pattern',
-      state: 'live',
-    })
-    expect(view.inputs[0].brightnessAssigned).toBe(true)
-  })
-
-  it('does not revive a retired role annotation when no transform assigns brightness', () => {
-    const legacyInput = {
-      ...profileWith().inputs[0],
-      role: 'brightness',
-    } as ControllerProfile['inputs'][number] & { role: string }
-    const profile = profileWith({
-      inputs: [legacyInput],
-      globalTransforms: [brightnessTransform({ enabled: false, inputId: '' }), powerCap],
-    })
-
-    expect(useKinds(describeControllerInputUses(profile).inputs[0].uses)).toEqual(['none'])
-  })
-
-  it('treats the transform as authoritative when legacy input roles disagree', () => {
-    const oldBrightnessInput = {
-      ...profileWith().inputs[0],
-      role: 'brightness',
-    } as ControllerProfile['inputs'][number] & { role: string }
-    const assignedInput = {
-      id: 'pot1',
-      pin: 34,
-      signal: 'analog' as const,
-      role: 'next-pattern',
-      smoothing: 0.2,
-      fallback: 0.5,
-      invert: false,
-    }
-    const profile = profileWith({
-      inputs: [oldBrightnessInput, assignedInput],
-      globalTransforms: [brightnessTransform({ inputId: 'pot1' }), powerCap],
-    })
-
-    const view = describeControllerInputUses(profile)
-
-    expect(view.inputs.map((input) => input.brightnessAssigned)).toEqual([false, true])
-    expect(view.inputs.map((input) => useKinds(input.uses))).toEqual([['none'], ['brightness']])
-  })
-
-  it('states the Pattern exception in the brightness scope instead of repeating it', () => {
-    const profile = profileWith({
-      patternBindings: [
-        {
-          id: 'b1',
-          patternId: 'pat-caustics',
-          inputId: 'pot0',
-          target: { kind: 'call-exported-slider', name: 'sliderSpeed' },
-        },
-      ],
-    })
-
-    const view = describeControllerInputUses(profile, {
-      patternNames: { 'pat-caustics': 'Caustics' },
-    })
-    const [brightness, pattern] = view.inputs[0].uses
-
-    expect(brightness).toMatchObject({ kind: 'brightness', scope: 'every Pattern except Caustics' })
-    expect(pattern).toMatchObject({
-      kind: 'pattern',
-      bindingId: 'b1',
-      patternId: 'pat-caustics',
-      label: 'Caustics',
-      overridesBrightness: true,
-    })
-    expect(pattern.kind === 'pattern' && controllerUseDetailText(pattern.detail)).toBe(
-      'drives exported slider sliderSpeed',
-    )
-  })
-
-  it('lists every excepting Pattern in the brightness scope', () => {
-    const profile = profileWith({
-      patternBindings: [
-        { id: 'b1', patternId: 'a', inputId: 'pot0', target: { kind: 'call-function', name: 'burst' } },
-        { id: 'b2', patternId: 'b', inputId: 'pot0', target: { kind: 'call-function', name: 'burst' } },
-        { id: 'b3', patternId: 'c', inputId: 'pot0', target: { kind: 'call-function', name: 'burst' } },
-      ],
-    })
-
-    const view = describeControllerInputUses(profile, {
-      patternNames: { a: 'Aurora', b: 'Blaze', c: 'Caustics' },
-    })
-
-    expect(view.inputs[0].uses[0]).toMatchObject({
-      scope: 'every Pattern except Aurora, Blaze, and Caustics',
-    })
-  })
-
-  it('describes each binding target kind in the language of the Pattern', () => {
-    const profile = profileWith({
-      globalTransforms: [brightnessTransform({ enabled: false, inputId: '' }), powerCap],
-      patternBindings: [
-        { id: 'b1', patternId: 'p', inputId: 'pot0', target: { kind: 'call-function', name: 'triggerBurst' } },
-        {
-          id: 'b2',
-          patternId: 'p',
-          inputId: 'pot0',
-          target: { kind: 'assign-variable', name: 'speed', min: 0, max: 4 },
-        },
-        {
-          id: 'b3',
-          patternId: 'p',
-          inputId: 'pot0',
-          target: { kind: 'assign-variable', name: 'steps', min: 0, max: 8, quantize: 1 },
-        },
-      ],
-    })
-
-    const view = describeControllerInputUses(profile, { patternNames: { p: 'Line Dancer' } })
-    const details = view.inputs[0].uses
-      .filter((use) => use.kind === 'pattern')
-      .map((use) => controllerUseDetailText(use.detail))
-
-    expect(details).toEqual([
-      'calls triggerBurst()',
-      'assigns speed over 0 to 4',
-      'assigns steps over 0 to 8 in steps of 1',
-    ])
-  })
-
-  it('gives an unused input an explicit state rather than silence', () => {
-    const profile = profileWith({
-      globalTransforms: [brightnessTransform({ enabled: false, inputId: '' }), powerCap],
-    })
-
-    const view = describeControllerInputUses(profile)
-
-    expect(view.inputs[0].uses).toEqual([
-      { kind: 'none', label: 'Nothing yet', detail: 'no Pattern reads it yet' },
-    ])
-    expect(view.inputs[0].state).toBe('idle')
-    expect(view.inputs[0].brightnessAssigned).toBe(false)
-  })
-
-  it('leaves an input untouched when brightness names a different input', () => {
-    const profile = profileWith({
-      inputs: [
-        ...profileWith().inputs,
-        { id: 'pot1', pin: 34, signal: 'analog', smoothing: 0.2, fallback: 0.5, invert: false },
-      ],
-    })
-
-    const view = describeControllerInputUses(profile)
-
-    expect(view.inputs.map((input) => input.brightnessAssigned)).toEqual([true, false])
-    expect(useKinds(view.inputs[1].uses)).toEqual(['none'])
-  })
-
   it('shows a stored digital input as a record issue with no one-click correction', () => {
     const profile = profileWith()
     const invalid = { ...profile, inputs: [{ ...profile.inputs[0], signal: 'digital' }] } as unknown as ControllerProfile
     const [input] = describeControllerInputUses(invalid).inputs
 
-    expect(input.state).toBe('error')
-    expect(input.uses[0]).toMatchObject({ kind: 'brightness', state: 'blocked' })
     expect(input.issues).toEqual([
       { path: 'inputs.pot0.signal', message: 'Input "pot0" must use an analog signal.', correction: null },
     ])
@@ -299,7 +115,7 @@ describe('describeControllerInputUses', () => {
   it('preserves a valid free-pin correction for an analog input on an incapable pin', () => {
     const base = profileWith()
     const profile = profileWith({ inputs: [base.inputs[0], { ...base.inputs[0], id: 'pot1', pin: 25 }] })
-    const [issue] = describeControllerInputUses(profile).inputs[1].issues
+    const [issue] = describeControllerInputUses(profile).inputs.find(({ inputId }) => inputId === 'pot1')!.issues
     expect(issue).toEqual({
       path: 'inputs.pot1.pin',
       message: 'Input "pot1" uses IO25 for analog input, but pixelblaze-v3-standard analog inputs are IO33, IO34, IO35, IO36, IO39.',
@@ -314,7 +130,7 @@ describe('describeControllerInputUses', () => {
       { ...base.inputs[0], smoothing: 2 },
       { ...base.inputs[0], id: 'pot1', pin: 25 },
     ] })
-    const [sibling, misplaced] = describeControllerInputUses(profile).inputs
+    const [misplaced, sibling] = describeControllerInputUses(profile).inputs
 
     expect(sibling.issues).toEqual([
       expect.objectContaining({ path: 'inputs.pot0.smoothing', correction: null }),
@@ -354,13 +170,13 @@ describe('describeControllerInputUses', () => {
         board: { kind: 'pixelblaze-v3-standard', hardwareRevision: 3.4 },
         inputs: [base.inputs[0], { ...base.inputs[0], id: 'pot1', pin }],
       })
-      expect(describeControllerInputUses(profile).inputs[1].issues).toEqual([
+      expect(describeControllerInputUses(profile).inputs.find(({ inputId }) => inputId === 'pot1')?.issues).toEqual([
         expect.objectContaining({ path: 'inputs.pot1.pin', correction: null }),
       ])
     }
   })
 
-  it('keeps profile-level errors out of the input cards', () => {
+  it('keeps profile-level errors out of chips and binding rows', () => {
     const profile = profileWith({
       globalTransforms: [brightnessTransform({ inputId: 'ghost' }), powerCap],
     })
@@ -384,38 +200,15 @@ describe('describeControllerInputUses', () => {
       target: { kind: 'assign-variable' as const, name: 'steps', min: 0, max: 8, quantize: 0 },
       issuePath: 'patternBindings.b1.target.quantize',
     },
-  ])('puts an invalid Pattern use on its owning input: $name', ({ target, issuePath }) => {
+  ])('keeps a blocked target issue on its binding row: $name', ({ target, issuePath }) => {
     const profile = profileWith({
       globalTransforms: [brightnessTransform({ enabled: false, inputId: '' }), powerCap],
       patternBindings: [{ id: 'b1', patternId: 'pat-line', inputId: 'pot0', target }],
     })
 
-    const view = describeControllerInputUses(profile, { patternNames: { 'pat-line': 'Line Dancer' } })
-    const [input] = view.inputs
-
-    expect(input.state).toBe('error')
-    expect(input.issues).toEqual([
-      expect.objectContaining({ path: issuePath, correction: null }),
-    ])
-    expect(input.uses[0]).toMatchObject({
-      kind: 'pattern',
-      bindingId: 'b1',
-      label: 'Line Dancer',
-      state: 'blocked',
-    })
-    expect(view.profileIssues).toEqual([])
-  })
-
-  it('falls back to the stored Pattern id when no name is known', () => {
-    const profile = profileWith({
-      patternBindings: [
-        { id: 'b1', patternId: 'pat-gone', inputId: 'pot0', target: { kind: 'call-function', name: 'burst' } },
-      ],
-    })
-
     const view = describeControllerInputUses(profile)
-
-    expect(view.inputs[0].uses[1]).toMatchObject({ label: 'pat-gone', patternUnknown: true })
-    expect(view.inputs[0].uses[0]).toMatchObject({ scope: 'every Pattern except pat-gone' })
+    expect(view.inputs[0].issues).toEqual([])
+    expect(view.bindings.get('b1')?.issues).toEqual([expect.objectContaining({ path: issuePath })])
+    expect(view.profileIssues).toEqual([])
   })
 })

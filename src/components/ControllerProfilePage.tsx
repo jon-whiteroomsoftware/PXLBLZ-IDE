@@ -11,7 +11,6 @@ import {
   CONTROLLER_WRAPPER_TYPES,
   availableAnalogPins,
   controllerInputPinLabel,
-  wrapperInputsFor,
   type ControllerBindingTarget,
   type ControllerInput,
   type ControllerProfile,
@@ -19,13 +18,12 @@ import {
   type PowerCapTransform,
   type PatternBinding,
 } from '@/engine/controllerProfile'
-import { TIMING_WRAPPER_NAMES } from '@/engine/controllerWrapperTags'
+import { TIMING_WRAPPER_NAMES, WRAPPER_TAG_LABELS } from '@/engine/controllerWrapperTags'
 import { wrapperChoiceFor, wrapperInputOptions, type WrapperChoice } from '@/engine/controllerWrapperChoice'
 import {
   describeControllerInputUses,
-  type ControllerInputPresentation,
-  type ControllerInputUse,
-  type ControllerUseDetail,
+  type ControllerBindingPresentation,
+  type ControllerInputChip,
 } from '@/engine/controllerInputUses'
 import { describeControllerPill } from '@/engine/controllerPillView'
 import type { ControllerStatusTone } from '@/engine/controllerStatusView'
@@ -85,7 +83,6 @@ const rulePercentWrapClass =
   + '[&_span>span]:rounded-none [&_span>span]:border-0 [&_span>span]:border-b [&_span>span]:border-zinc-800 [&_span>span]:bg-transparent [&_span>span]:hover:border-zinc-600 [&_span>span]:focus-within:border-live '
   + '[&_span>span>button]:border-l-0 [&_span>span>button]:w-3'
 const rulePercentSizeClass = '[&_input]:h-6 [&_input]:text-xs [&_span>span]:h-6'
-const traceGutter = '1.75rem'
 const EMPTY_CONTROLLER_PROGRAMS: ProgramListEntry[] = []
 
 type SelectOption<T extends string | number> = {
@@ -336,6 +333,7 @@ function SmallButton({
   ariaLabel,
   icon,
   buttonRef,
+  expanded,
   danger = false,
 }: {
   label: string
@@ -345,6 +343,7 @@ function SmallButton({
   ariaLabel?: string
   icon?: React.ReactNode
   buttonRef?: React.Ref<HTMLButtonElement>
+  expanded?: boolean
   danger?: boolean
 }) {
   return (
@@ -354,6 +353,7 @@ function SmallButton({
       size="xs"
       variant="ghost"
       aria-label={ariaLabel}
+      aria-expanded={expanded}
       className={danger
         ? 'border border-zinc-700 bg-zinc-900/70 text-xs text-zinc-300 hover:border-red-400/55 hover:bg-red-950/25 hover:text-red-300 disabled:opacity-35'
         : sectionActionButtonClass}
@@ -1036,475 +1036,393 @@ function PowerDerivedBranch({
   )
 }
 
-function UseDetail({ detail }: { detail: ControllerUseDetail }) {
-  return (
-    <span>
-      {detail.lead} <code className="font-mono text-zinc-400">{detail.code}</code>
-      {detail.trail ? ` ${detail.trail}` : ''}
-    </span>
-  )
-}
-
-function traceColorFor(inputState: ControllerInputPresentation['state'], live: boolean): string {
-  if (inputState === 'error') return 'rgba(248,113,113,0.85)'
-  return live ? 'rgba(251,191,36,0.8)' : '#52525b'
-}
-
-/** One continuous trace down the gutter with a stub into each row: the uses of
- * an input fan out from its pin. Rows are placed explicitly rather than with
- * :first-child/:last-child because the add-use row follows the real uses. */
-function UseRow({
-  index,
-  count,
-  traceColor,
-  children,
-  right,
-}: {
-  index: number
-  count: number
-  traceColor: string
-  children: React.ReactNode
-  right?: React.ReactNode
-}) {
-  const first = index === 0
-  const last = index === count - 1
-  return (
-    <div
-      style={{ '--trace': traceColor } as React.CSSProperties}
-      className="relative grid items-baseline gap-x-4 py-[5px] [grid-template-columns:var(--gut)_minmax(0,1fr)] md:[grid-template-columns:var(--gut)_minmax(0,1fr)_auto]"
-    >
-      {/* The first row's line fades up out of the pin instead of butting into it. */}
-      <span
-        aria-hidden
-        className={`absolute left-1.5 w-px ${
-          first
-            ? '-top-8 [background-image:linear-gradient(to_bottom,transparent_0,var(--trace)_26px)]'
-            : 'top-0 bg-[var(--trace)]'
-        } ${last ? 'bottom-[calc(100%-15px)]' : 'bottom-0'}`}
-      />
-      <span aria-hidden className="absolute left-1.5 top-[15px] h-px w-[13px] bg-[var(--trace)]" />
-      <span />
-      <div className="min-w-0">{children}</div>
-      <div className="col-start-2 flex items-center gap-3 whitespace-nowrap pt-1 md:col-start-auto md:pt-0">{right}</div>
-    </div>
-  )
-}
-
-function PatternUseEditor({
-  binding,
-  patternOptions,
-  online,
-  onUpdate,
-}: {
-  binding: PatternBinding
-  patternOptions: SelectOption<string>[]
-  online: boolean
-  onUpdate: (changes: Partial<PatternBinding>) => void
-}) {
-  return (
-    <div className="mt-1 flex flex-wrap items-end gap-x-6 gap-y-3 border-t border-zinc-800/70 pt-3">
-      <RuleField label="Pattern" className="flex-[1_1_11rem]">
-        <SelectField
-          ariaLabel="Binding Pattern"
-          value={binding.patternId}
-          options={patternOptions.some((option) => option.value === binding.patternId)
-            ? patternOptions
-            : [
-                { value: binding.patternId, label: `${binding.patternId} (not installed)` },
-                ...patternOptions,
-              ]}
-          onChange={(patternId) => onUpdate({ patternId })}
-          disabled={!online}
-        />
-      </RuleField>
-      <RuleField label="Target" className="flex-[0_1_9rem]">
-        <SelectField
-          ariaLabel="Binding target kind"
-          value={binding.target.kind}
-          options={[
-            { value: 'call-exported-slider', label: 'exported slider' },
-            { value: 'call-function', label: 'function' },
-            { value: 'assign-variable', label: 'variable' },
-          ]}
-          onChange={(kind) => onUpdate({ target: targetForKind(kind, binding.target) })}
-        />
-      </RuleField>
-      <RuleField label="Name" className="flex-[0_1_9rem]">
-        <TextField
-          ariaLabel="Binding target name"
-          value={binding.target.name}
-          onChange={(name) => onUpdate({ target: { ...binding.target, name } })}
-        />
-      </RuleField>
-      {binding.target.kind === 'assign-variable' && (
-        <>
-          <RuleField label="Min" className="flex-[0_1_5rem]">
-            <NumberField
-              ariaLabel="Binding minimum"
-              value={binding.target.min}
-              step={0.01}
-              onChange={(min) => {
-                if (binding.target.kind === 'assign-variable') {
-                  onUpdate({ target: { ...binding.target, min } })
-                }
-              }}
-            />
-          </RuleField>
-          <RuleField label="Max" className="flex-[0_1_5rem]">
-            <NumberField
-              ariaLabel="Binding maximum"
-              value={binding.target.max}
-              step={0.01}
-              onChange={(max) => {
-                if (binding.target.kind === 'assign-variable') {
-                  onUpdate({ target: { ...binding.target, max } })
-                }
-              }}
-            />
-          </RuleField>
-          <RuleField label="Quantize" className="flex-[0_1_5rem]">
-            <NumberField
-              ariaLabel="Binding quantize"
-              value={binding.target.quantize ?? 0}
-              step={0.01}
-              onChange={(quantize) => {
-                if (binding.target.kind === 'assign-variable') {
-                  onUpdate({
-                    target: {
-                      ...binding.target,
-                      ...(quantize > 0 ? { quantize } : { quantize: undefined }),
-                    },
-                  })
-                }
-              }}
-            />
-          </RuleField>
-        </>
-      )}
-    </div>
-  )
-}
-
-type InputCardUse = Exclude<ControllerInputUse, { kind: 'brightness' }>
-
-function InputCard({
-  profile,
-  input,
-  presentation,
-  drivesTimingWrapper,
-  patternOptions,
-  online,
-  onUpdateInput,
-  onRemoveInput,
-  onAddPatternUse,
-  onUpdateBinding,
-  onRemoveBinding,
+function InputSettings({
+  profile, input, chip, panelId, onUpdate, onRemove,
 }: {
   profile: ControllerProfile
   input: ControllerInput
-  presentation: ControllerInputPresentation
-  drivesTimingWrapper: boolean
-  patternOptions: SelectOption<string>[]
-  online: boolean
-  onUpdateInput: (changes: Partial<ControllerInput>) => void
-  onRemoveInput: () => void
-  onAddPatternUse: (patternId: string) => void
-  onUpdateBinding: (bindingId: string, changes: Partial<PatternBinding>) => void
-  onRemoveBinding: (bindingId: string) => void
+  chip: ControllerInputChip
+  panelId: string
+  onUpdate: (changes: Partial<ControllerInput>) => void
+  onRemove: () => void
 }) {
-  const [adjusting, setAdjusting] = useState(false)
-  const [draftOpen, setDraftOpen] = useState(false)
-  const patternUseTrigger = useRef<HTMLButtonElement>(null)
-  const [editingBindingId, setEditingBindingId] = useState<string | null>(null)
-  const inputLabel = presentation.pin
   const pinOptions: SelectOption<number>[] = availableAnalogPins(profile, input.id).map((pin) => ({
     value: pin,
     label: controllerInputPinLabel(pin),
   }))
-  const pinTone = presentation.state === 'error'
-    ? 'text-red-400'
-    : presentation.state === 'live' || drivesTimingWrapper
-      ? 'text-live'
-      : 'text-zinc-500'
-  const uses = presentation.uses.filter((use): use is InputCardUse =>
-    use.kind === 'pattern' || (use.kind === 'none' && !drivesTimingWrapper))
+  // A legacy invalid value stays visible, but is not a selectable destination.
+  if (!pinOptions.some(({ value }) => value === input.pin)) {
+    pinOptions.unshift({ value: input.pin, label: chip.pin, disabled: true })
+  }
+  return (
+    <div id={panelId} role="group" aria-label={`${chip.pin} settings`} className="mt-3 border-t border-seam pt-3">
+      <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
+        <RuleField label="Pin" className="flex-[0_1_5.5rem]">
+          <SelectField
+            ariaLabel={`${chip.pin} pin`}
+            value={input.pin}
+            options={pinOptions}
+            onChange={(pin) => onUpdate({ pin })}
+          />
+        </RuleField>
+        <RuleField label="Smoothing" className="flex-[0_1_6.5rem]">
+          <PercentageField
+            ariaLabel={`${chip.pin} smoothing`}
+            min={0} max={1} step={0.01}
+            value={input.smoothing}
+            onChange={(smoothing) => onUpdate({ smoothing })}
+          />
+        </RuleField>
+        <RuleField label="Fallback" className="flex-[0_1_6.5rem]">
+          <PercentageField
+            ariaLabel={`${chip.pin} fallback`}
+            min={0} max={1} step={0.01}
+            value={input.fallback}
+            onChange={(fallback) => onUpdate({ fallback })}
+          />
+        </RuleField>
+        <label className="flex h-7 cursor-pointer items-center gap-1.5 text-xs text-zinc-400">
+          <input
+            type="checkbox"
+            aria-label={`${chip.pin} invert`}
+            checked={input.invert}
+            onChange={(event) => onUpdate({ invert: event.target.checked })}
+            className="accent-live"
+          />
+          Invert
+        </label>
+        <div className="ml-auto">
+          <SmallButton label="Remove" ariaLabel={`Remove ${chip.pin}`} danger onClick={onRemove} />
+        </div>
+      </div>
+      {chip.issues.map(({ path, message, correction }) => (
+        <div key={`${path}:${message}`} className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-red-300">
+          <span>{message}</span>
+          {correction && (
+            <button
+              type="button"
+              onClick={() => onUpdate(correction.change)}
+              onKeyDown={keepNativeButtonSpace}
+              className="border-b border-live/40 font-mono text-[11.5px] text-live hover:border-live focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-live"
+            >
+              {correction.label}
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function ControllerInputs({
+  profile, chips, addButtonRef, onAdd, onUpdate, onRemove,
+}: {
+  profile: ControllerProfile
+  chips: ControllerInputChip[]
+  addButtonRef: React.RefObject<HTMLButtonElement | null>
+  onAdd: (pin: number) => void
+  onUpdate: (id: string, changes: Partial<ControllerInput>) => void
+  onRemove: (id: string) => void
+}) {
+  const panelId = useId()
+  const row = useRef<HTMLDivElement>(null)
+  const [disclosure, setDisclosure] = useState<{ inputId: string } | 'add' | null>(null)
+  const freePins = availableAnalogPins(profile)
+  const adding = disclosure === 'add' && freePins.length > 0
+  const openId = typeof disclosure === 'object' ? disclosure?.inputId : undefined
+  const chip = chips.find(({ inputId }) => inputId === openId)
+  const input = profile.inputs.find(({ id }) => id === openId)
+  const focusTrigger = (addRemains = true) => {
+    ((addRemains ? addButtonRef.current : null) ?? row.current)?.focus()
+  }
 
   return (
-    <article
-      className="break-inside-avoid border-t border-zinc-800/70 py-4 first:border-t-0"
-      style={{ '--gut': traceGutter } as React.CSSProperties}
-    >
-      <div className="grid items-start gap-x-4 [grid-template-columns:var(--gut)_minmax(0,1fr)] md:[grid-template-columns:var(--gut)_minmax(0,1fr)_auto]">
-        <h3 className={`whitespace-nowrap pt-2 font-mono text-[13px] font-medium tracking-tight ${pinTone}`}>
-          {inputLabel}
-        </h3>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-baseline gap-x-2.5 pt-2 font-mono text-[11.5px] text-zinc-500">
-            {presentation.physical.map((fact, index) => (
-              <span key={fact} className="flex items-baseline gap-2.5">
-                {index > 0 && <span className="text-zinc-700">·</span>}
-                <span>{fact}</span>
+    <Section title="Inputs" lede="Potentiometers wired to the board.">
+      <div ref={row} tabIndex={-1} className="flex flex-wrap items-center gap-2 focus:outline-none">
+        {chips.map(({ inputId, pin, used }) => {
+          const open = inputId === openId
+          return (
+            <button
+              key={inputId}
+              type="button"
+              aria-expanded={open}
+              aria-controls={open ? panelId : undefined}
+              aria-description={used ? 'In use' : 'Unused'}
+              data-input-used={used}
+              onClick={() => setDisclosure(open ? null : { inputId })}
+              onKeyDown={keepNativeButtonSpace}
+              className={`h-7 rounded-full border px-2.5 font-mono text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-live ${
+                used
+                  ? 'border-live/40 bg-live/10 text-live hover:border-live'
+                  : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:border-zinc-500'
+              } ${open ? 'outline outline-offset-2 outline-zinc-500' : ''}`}
+            >
+              {pin}
+            </button>
+          )
+        })}
+        {freePins.length > 0 && (
+          <SmallButton
+            label="Add input"
+            buttonRef={addButtonRef}
+            expanded={adding}
+            icon={<Plus {...controlIcon} aria-hidden />}
+            onClick={() => setDisclosure(adding ? null : 'add')}
+          />
+        )}
+      </div>
+      {adding && (
+        <div role="group" aria-label="Pin for the new input" className="mt-3 flex flex-wrap items-center gap-2 border-t border-seam pt-3">
+          <FieldLabel>Pin</FieldLabel>
+          {freePins.map((pin) => (
+            <SmallButton
+              key={pin}
+              label={controllerInputPinLabel(pin)}
+              onClick={() => {
+                focusTrigger(freePins.length > 1)
+                setDisclosure(null)
+                onAdd(pin)
+              }}
+            />
+          ))}
+          <SmallButton label="Cancel" onClick={() => { focusTrigger(); setDisclosure(null) }} />
+        </div>
+      )}
+      {input && chip && (
+        <InputSettings
+          key={input.id}
+          profile={profile}
+          input={input}
+          chip={chip}
+          panelId={panelId}
+          onUpdate={(changes) => onUpdate(input.id, changes)}
+          onRemove={() => {
+            focusTrigger()
+            setDisclosure(null)
+            onRemove(input.id)
+          }}
+        />
+      )}
+    </Section>
+  )
+}
+
+function PatternBindingRow({
+  binding,
+  patternOptions,
+  inputOptions,
+  online,
+  presentation,
+  onUpdate,
+  onRemove,
+}: {
+  binding: PatternBinding
+  patternOptions: SelectOption<string>[]
+  inputOptions: SelectOption<string>[]
+  online: boolean
+  presentation: ControllerBindingPresentation
+  onUpdate: (changes: Partial<PatternBinding>) => void
+  onRemove: () => void
+}) {
+  const storedPattern = patternOptions.find((option) => option.value === binding.patternId)
+  return (
+    <article className="min-w-0 border-b border-seam pb-3 pt-3 first:pt-0">
+      <div className="flex min-w-0 flex-wrap items-end gap-x-4 gap-y-3">
+        <RuleField label="Pattern" className="flex-[1_1_9rem]">
+          <SelectField
+            ariaLabel="Binding Pattern"
+            value={binding.patternId}
+            options={storedPattern
+              ? patternOptions
+              : [
+                  { value: binding.patternId, label: `${binding.patternId} (not installed)` },
+                  ...patternOptions,
+                ]}
+            onChange={(patternId) => onUpdate({ patternId })}
+            disabled={!online}
+          />
+        </RuleField>
+        <RuleField label="Target" className="flex-[0_1_9rem]">
+          <SelectField
+            ariaLabel="Binding target kind"
+            value={binding.target.kind}
+            options={[
+              { value: 'call-exported-slider', label: 'exported slider' },
+              { value: 'call-function', label: 'function' },
+              { value: 'assign-variable', label: 'variable' },
+            ]}
+            onChange={(kind) => onUpdate({ target: targetForKind(kind, binding.target) })}
+          />
+        </RuleField>
+        <RuleField label="Name" className="flex-[0_1_9rem]">
+          <TextField
+            ariaLabel="Binding target name"
+            value={binding.target.name}
+            onChange={(name) => onUpdate({ target: { ...binding.target, name } })}
+          />
+        </RuleField>
+        {binding.target.kind === 'assign-variable' && (
+          <>
+            <RuleField label="Min" className="flex-[0_1_5rem]">
+              <NumberField
+                ariaLabel="Binding minimum"
+                value={binding.target.min}
+                step={0.01}
+                onChange={(min) => {
+                  if (binding.target.kind === 'assign-variable') {
+                    onUpdate({ target: { ...binding.target, min } })
+                  }
+                }}
+              />
+            </RuleField>
+            <RuleField label="Max" className="flex-[0_1_5rem]">
+              <NumberField
+                ariaLabel="Binding maximum"
+                value={binding.target.max}
+                step={0.01}
+                onChange={(max) => {
+                  if (binding.target.kind === 'assign-variable') {
+                    onUpdate({ target: { ...binding.target, max } })
+                  }
+                }}
+              />
+            </RuleField>
+            <RuleField label="Quantize" className="flex-[0_1_5rem]">
+              <NumberField
+                ariaLabel="Binding quantize"
+                value={binding.target.quantize ?? 0}
+                step={0.01}
+                onChange={(quantize) => {
+                  if (binding.target.kind === 'assign-variable') {
+                    onUpdate({
+                      target: {
+                        ...binding.target,
+                        ...(quantize > 0 ? { quantize } : { quantize: undefined }),
+                      },
+                    })
+                  }
+                }}
+              />
+            </RuleField>
+          </>
+        )}
+        <RuleField label="Input" className="flex-[0_1_5rem]">
+          <SelectField
+            ariaLabel="Binding input"
+            value={binding.inputId}
+            options={inputOptions.some(({ value }) => value === binding.inputId)
+              ? inputOptions
+              : [{ value: binding.inputId, label: binding.inputId, disabled: true }, ...inputOptions]}
+            onChange={(inputId) => onUpdate({ inputId })}
+          />
+        </RuleField>
+        {presentation.overrides.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 self-center">
+            {presentation.overrides.map((use) => (
+              <span key={use} className="font-mono text-xs text-live">
+                no {WRAPPER_TAG_LABELS[use === 'hardware-brightness' ? 'bright' : use]}
               </span>
             ))}
           </div>
-        </div>
-        <div className="col-start-2 flex items-center gap-2 pt-2 md:col-start-auto md:pt-1">
-          <SmallButton
-            label={adjusting ? 'Done' : 'Adjust'}
-            ariaLabel={adjusting ? `Done adjusting ${inputLabel}` : `Adjust ${inputLabel}`}
-            onClick={() => setAdjusting((open) => !open)}
-          />
-          <SmallButton label="Remove" ariaLabel={`Remove ${inputLabel}`} danger onClick={onRemoveInput} />
-        </div>
-      </div>
-
-      {adjusting && (
-        <div className="grid gap-x-4 [grid-template-columns:var(--gut)_minmax(0,1fr)]">
-          <span />
-          <div className="mt-4 flex flex-wrap items-end gap-x-7 gap-y-4 border-t border-zinc-800/70 pt-3.5">
-            <RuleField label="Pin" className="flex-[0_1_5.5rem]">
-              <SelectField
-                ariaLabel={`${inputLabel} pin`}
-                value={input.pin}
-                options={pinOptions}
-                onChange={(pin) => onUpdateInput({ pin })}
-              />
-            </RuleField>
-            <RuleField label="Smoothing" className="flex-[0_1_6.5rem]">
-              <PercentageField
-                ariaLabel={`${inputLabel} smoothing`}
-                min={0}
-                max={1}
-                step={0.01}
-                value={input.smoothing}
-                onChange={(smoothing) => onUpdateInput({ smoothing })}
-              />
-            </RuleField>
-            <RuleField label="Fallback" className="flex-[0_1_6.5rem]">
-              <PercentageField
-                ariaLabel={`${inputLabel} fallback`}
-                min={0}
-                max={1}
-                step={0.01}
-                value={input.fallback}
-                onChange={(fallback) => onUpdateInput({ fallback })}
-              />
-            </RuleField>
-            <div className="flex items-baseline gap-3 font-mono text-xs text-zinc-400">
-              <span>{input.invert ? '1 -> 0' : '0 -> 1'}</span>
-              <label
-                className="flex cursor-pointer items-center gap-1.5 font-sans text-xs text-zinc-400"
-                title="Invert the normalized hardware input direction"
-              >
-                <input
-                  type="checkbox"
-                  aria-label={`${inputLabel} invert`}
-                  checked={input.invert}
-                  onChange={(event) => onUpdateInput({ invert: event.target.checked })}
-                  className="accent-live"
-                />
-                <span>Invert</span>
-              </label>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="mt-2 grid">
-        {uses.map((use, index) => (
-          <UseBlock
-            key={rowKeyForUse(use, index)}
-            use={use}
-            index={index}
-            count={uses.length}
-            inputName={inputLabel}
-            inputState={presentation.state}
-            profile={profile}
-            patternOptions={patternOptions}
-            online={online}
-            editing={use.kind === 'pattern' && editingBindingId === use.bindingId}
-            onToggleEditing={(bindingId) => setEditingBindingId((current) => (
-              current === bindingId ? null : bindingId
-            ))}
-            onUpdateBinding={onUpdateBinding}
-            onRemoveBinding={onRemoveBinding}
-          />
-        ))}
-
-        {presentation.issues.map((issue, index) => (
-          <div
-            key={`${issue.path}:${index}`}
-            className="mt-2 grid gap-x-4 [grid-template-columns:var(--gut)_minmax(0,1fr)]"
-          >
-            <span />
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-red-300">
-              <span>{issue.message}</span>
-              {issue.correction && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateInput(issue.correction!.change)}
-                  className="border-b border-live/40 font-mono text-[11.5px] text-live outline-none hover:border-live focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-live"
-                >
-                  {issue.correction.label}
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
-
-        {draftOpen ? (
-          <div className="mt-2 grid gap-x-4 [grid-template-columns:var(--gut)_minmax(0,1fr)]">
-            <span />
-            <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-              <RuleField label="Pattern" className="flex-[1_1_14rem]">
-                <select
-                  aria-label={`Pattern for ${inputLabel}`}
-                  defaultValue=""
-                  disabled={!online || patternOptions.length === 0}
-                  onClick={stopFieldPropagation}
-                  onPointerDown={stopFieldPropagation}
-                  onKeyDown={stopFieldPropagation}
-                  onChange={(event) => {
-                    if (event.target.value) {
-                      setDraftOpen(false)
-                      onAddPatternUse(event.target.value)
-                    }
-                  }}
-                  className={`${ruleSelectClass} disabled:opacity-40`}
-                >
-                  <option value="">
-                    {!online
-                      ? 'Connect this Controller to add a use'
-                      : patternOptions.length > 0
-                      ? 'Choose an installed managed Pattern'
-                      : 'No managed saved Patterns are installed'}
-                  </option>
-                  {patternOptions.map((option) => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
-                  ))}
-                </select>
-              </RuleField>
-              <SmallButton
-                label="Cancel"
-                ariaLabel={`Cancel new use for ${inputLabel}`}
-                onClick={() => setDraftOpen(false)}
-              />
-            </div>
-          </div>
-        ) : (
-          <div className="mt-2 grid gap-x-4 [grid-template-columns:var(--gut)_minmax(0,1fr)]">
-            <span />
-            <div className="flex flex-wrap items-center gap-2">
-              <SmallButton
-                label="Use for one Pattern"
-                ariaLabel={`Use ${inputLabel} for one Pattern`}
-                icon={<Plus {...controlIcon} aria-hidden />}
-                buttonRef={patternUseTrigger}
-                onClick={() => setDraftOpen(true)}
-              />
-            </div>
-          </div>
         )}
+        <div className="ml-auto">
+          <SmallButton
+            label="Remove"
+            ariaLabel={`Remove ${storedPattern?.label ?? binding.patternId} binding`}
+            danger
+            onClick={onRemove}
+          />
+        </div>
       </div>
+      {presentation.issues.map(({ path, message }) => (
+        <div key={`${path}:${message}`} className="mt-2 text-xs text-red-300">{message}</div>
+      ))}
     </article>
   )
 }
 
-function rowKeyForUse(use: InputCardUse, index: number): string {
-  if (use.kind === 'pattern') return use.bindingId
-  return `${use.kind}-${index}`
-}
-
-function UseBlock({
-  use,
-  index,
-  count,
-  inputName,
-  inputState,
-  profile,
-  patternOptions,
-  online,
-  editing,
-  onToggleEditing,
-  onUpdateBinding,
-  onRemoveBinding,
+function PatternBindingsSection({
+  profile, chips, presentations, patternOptions, liveReadKey,
+  onAdd, onUpdate, onRemove,
 }: {
-  use: InputCardUse
-  index: number
-  count: number
-  inputName: string
-  inputState: ControllerInputPresentation['state']
   profile: ControllerProfile
+  chips: ControllerInputChip[]
+  presentations: ReadonlyMap<string, ControllerBindingPresentation>
   patternOptions: SelectOption<string>[]
-  online: boolean
-  editing: boolean
-  onToggleEditing: (bindingId: string) => void
-  onUpdateBinding: (bindingId: string, changes: Partial<PatternBinding>) => void
-  onRemoveBinding: (bindingId: string) => void
+  liveReadKey: string | null
+  onAdd: (patternId: string, inputId: string) => void
+  onUpdate: (bindingId: string, changes: Partial<PatternBinding>) => void
+  onRemove: (bindingId: string) => void
 }) {
-  if (use.kind === 'none') {
-    return (
-      <UseRow
-        index={index}
-        count={count}
-        traceColor={traceColorFor(inputState, false)}
-      >
-        <div className="text-[13.5px] text-zinc-400">{use.label}</div>
-        <div className="mt-px font-mono text-[11.5px] text-zinc-500">{use.detail}</div>
-      </UseRow>
-    )
+  const [draft, setDraft] = useState<{ readKey: string; inputId: string } | null>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
+  const bindingList = useRef<HTMLDivElement>(null)
+  const inputOptions = chips.map(({ inputId, pin }) => ({ value: inputId, label: pin }))
+  const firstInputId = inputOptions[0]?.value
+  const canAdd = liveReadKey !== null && firstInputId !== undefined && patternOptions.length > 0
+  const adding = canAdd && draft?.readKey === liveReadKey
+  const selectedInputId = (adding && inputOptions.some(({ value }) => value === draft.inputId))
+    ? draft.inputId : firstInputId
+  const focusBindingTrigger = () => {
+    (canAdd ? addButton.current : bindingList.current)?.focus()
   }
-
-  const binding = profile.patternBindings.find((candidate) => candidate.id === use.bindingId)
-
   return (
-    <>
-      <UseRow
-        index={index}
-        count={count}
-        traceColor={traceColorFor(inputState, use.state === 'live')}
-        right={(
-          // A per-Pattern re-push tag sat here: whether the artifact on the
-          // Controller predates the current profile. It is a live-hardware
-          // claim rather than a statement about configuration, and it belongs
-          // with the rest of the re-push signal — see #777, where it is being
-          // designed as one signal instead of a badge per use.
-          <>
-            <SmallButton
-              label={editing ? 'Done' : use.state === 'blocked' ? 'Fix' : 'Edit'}
-              ariaLabel={editing
-                ? `Done editing ${use.label} use of ${inputName}`
-                : use.state === 'blocked'
-                  ? `Fix ${use.label} use of ${inputName}`
-                  : `Edit ${use.label} use of ${inputName}`}
-              onClick={() => onToggleEditing(use.bindingId)}
-            />
-            <SmallButton
-              label="Remove"
-              ariaLabel={`Remove ${use.label} use of ${inputName}`}
-              danger
-              onClick={() => onRemoveBinding(use.bindingId)}
-            />
-          </>
-        )}
-      >
-        <div className="text-[13.5px] font-medium tracking-[-0.005em] text-zinc-100">{use.label}</div>
-        <div className="mt-px font-mono text-[11.5px] text-zinc-500">
-          <UseDetail detail={use.detail} />
-        </div>
-      </UseRow>
-      {editing && binding && (
-        <div className="grid gap-x-4 [grid-template-columns:var(--gut)_minmax(0,1fr)]">
-          <span />
-          <PatternUseEditor
+    <Section title="Pattern bindings" lede="One Pattern's own Control on an input.">
+      <div ref={bindingList} tabIndex={-1} className="focus:outline-none">
+        {profile.patternBindings.map((binding) => (
+          <PatternBindingRow
+            key={binding.id}
             binding={binding}
             patternOptions={patternOptions}
-            online={online}
-            onUpdate={(changes) => onUpdateBinding(binding.id, changes)}
+            inputOptions={inputOptions}
+            online={liveReadKey !== null}
+            presentation={presentations.get(binding.id) ?? { issues: [], overrides: [] }}
+            onUpdate={(changes) => onUpdate(binding.id, changes)}
+            onRemove={() => { focusBindingTrigger(); onRemove(binding.id) }}
+          />
+        ))}
+      </div>
+      {firstInputId !== undefined && (
+        <div className={profile.patternBindings.length ? 'mt-3' : undefined}>
+          <SmallButton
+            label="Add binding"
+            buttonRef={addButton}
+            expanded={adding}
+            disabled={!canAdd}
+            icon={<Plus {...controlIcon} aria-hidden />}
+            onClick={() => {
+              if (canAdd) setDraft(adding ? null : { readKey: liveReadKey, inputId: firstInputId })
+            }}
           />
         </div>
       )}
-    </>
+      {adding && selectedInputId !== undefined && (
+        <div className="mt-3 flex flex-wrap items-end gap-x-4 gap-y-3">
+          <RuleField label="Input" className="flex-[0_1_5rem]">
+            <SelectField
+              ariaLabel="Input for new binding"
+              value={selectedInputId}
+              options={inputOptions}
+              onChange={(inputId) => setDraft({ readKey: liveReadKey, inputId })}
+            />
+          </RuleField>
+          <RuleField label="Pattern" className="flex-[1_1_11rem]">
+            <SelectField
+              ariaLabel="Pattern for new binding"
+              value=""
+              options={[{ value: '', label: '—', disabled: true }, ...patternOptions]}
+              onChange={(patternId) => {
+                if (!patternOptions.some(({ value }) => value === patternId)) return
+                focusBindingTrigger()
+                setDraft(null)
+                onAdd(patternId, selectedInputId)
+              }}
+            />
+          </RuleField>
+          <SmallButton label="Cancel" onClick={() => { focusBindingTrigger(); setDraft(null) }} />
+        </div>
+      )}
+    </Section>
   )
 }
 
@@ -1599,20 +1517,14 @@ export function ControllerProfilePage({ profileId }: { profileId: string }) {
   const bindingPatternOptions = liveIp
     ? installedBindingPatternOptions
     : offlineBindingPatternOptions
-  const patternNames: Record<string, string> = {}
-  for (const [patternId, name] of localPatternNameById) patternNames[patternId] = name
-  for (const option of installedBindingPatternOptions) patternNames[option.value] = option.label
   const installedMapPresentation = describeInstalledMap({
     observation: installedMapObservation,
     profile,
     candidates: installedMapCandidates,
   })
 
-  const usesView = describeControllerInputUses(profile, { patternNames })
-  const [freePin] = availableAnalogPins(profile)
-  const presentationById = new Map(usesView.inputs.map((entry) => [entry.inputId, entry]))
+  const usesView = describeControllerInputUses(profile)
   const inputOptions = wrapperInputOptions(profile)
-  const timingInputIds = new Set(Object.values(wrapperInputsFor(profile)).map((input) => input.id))
   const selectWrapper = (use: GlobalInputUse, choice: WrapperChoice) => void setWrapperChoice(profile.id, use, choice)
 
   return (
@@ -1635,6 +1547,15 @@ export function ControllerProfilePage({ profileId }: { profileId: string }) {
           {usesView.profileIssues.map((error) => error.message).join(' ')}
         </div>
       )}
+      <ControllerInputs
+        key={`inputs-${profile.id}`}
+        profile={profile}
+        chips={usesView.inputs}
+        addButtonRef={addInputButton}
+        onAdd={(pin) => void addInput(profile.id, pin)}
+        onUpdate={(inputId, changes) => void updateInput(profile.id, inputId, changes)}
+        onRemove={(inputId) => void removeInput(profile.id, inputId)}
+      />
       <Section
         title="Wrappers"
         lede="Added to every Pattern PXLBLZ saves on this Controller."
@@ -1659,8 +1580,9 @@ export function ControllerProfilePage({ profileId }: { profileId: string }) {
               className="h-7 rounded-md border border-dashed border-zinc-700 px-2.5 font-mono text-xs text-zinc-400 hover:border-zinc-500 hover:text-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-live"
               onKeyDown={keepNativeButtonSpace}
               onClick={() => {
-                addInputButton.current?.focus()
-                addInputButton.current?.click()
+                const trigger = addInputButton.current
+                trigger?.focus()
+                if (trigger?.getAttribute('aria-expanded') === 'false') trigger.click()
               }}
             >
               Add an input
@@ -1675,60 +1597,17 @@ export function ControllerProfilePage({ profileId }: { profileId: string }) {
           onEdit={(edit) => void editPower(profile.id, edit)}
         />
       </Section>
-      <Section
-        title="Inputs"
-        lede="One entry per physical control wired to the board."
-        action={
-          <SmallButton
-            label="Add input"
-            buttonRef={addInputButton}
-            title="Add hardware input"
-            icon={<Plus {...controlIcon} aria-hidden />}
-            disabled={freePin === undefined}
-            onClick={() => { if (freePin !== undefined) void addInput(profile.id, freePin) }}
-          />
-        }
-      >
-        {profile.inputs.length === 0 ? (
-          <p className="text-xs text-zinc-500">
-            No hardware inputs are wired to this Controller profile yet.
-          </p>
-        ) : (
-          // Ragged two-up columns, not a grid: inputs have different heights and
-          // must not be forced to share a row height (#772). The named container
-          // follows this pane rather than the independently resizable viewport.
-          <div
-            className="controller-profile-input-columns-container"
-            data-testid="controller-profile-input-columns-container"
-          >
-            <div
-              className="controller-profile-input-columns gap-x-13 [column-rule:1px_solid_rgb(39_39_42)]"
-              data-testid="controller-profile-input-columns"
-            >
-              {profile.inputs.map((input) => {
-                const presentation = presentationById.get(input.id)
-                if (!presentation) return null
-                return (
-                  <InputCard
-                    key={input.id}
-                    profile={profile}
-                    input={input}
-                    presentation={presentation}
-                    drivesTimingWrapper={timingInputIds.has(input.id)}
-                    patternOptions={bindingPatternOptions}
-                    online={Boolean(liveIp)}
-                    onUpdateInput={(changes) => void updateInput(profile.id, input.id, changes)}
-                    onRemoveInput={() => void removeInput(profile.id, input.id)}
-                    onAddPatternUse={(patternId) => void addPatternBinding(profile.id, patternId, input.id)}
-                    onUpdateBinding={(bindingId, changes) => void updatePatternBinding(profile.id, bindingId, changes)}
-                    onRemoveBinding={(bindingId) => void removePatternBinding(profile.id, bindingId)}
-                  />
-                )
-              })}
-            </div>
-          </div>
-        )}
-      </Section>
+      <PatternBindingsSection
+        key={`bindings-${profile.id}`}
+        profile={profile}
+        chips={usesView.inputs}
+        presentations={usesView.bindings}
+        patternOptions={bindingPatternOptions}
+        liveReadKey={liveReadKey}
+        onAdd={(patternId, inputId) => void addPatternBinding(profile.id, patternId, inputId)}
+        onUpdate={(bindingId, changes) => void updatePatternBinding(profile.id, bindingId, changes)}
+        onRemove={(bindingId) => void removePatternBinding(profile.id, bindingId)}
+      />
       <Section title="Last generated artifact">
         <TransformInspectionPanel
           artifact={transformArtifact}

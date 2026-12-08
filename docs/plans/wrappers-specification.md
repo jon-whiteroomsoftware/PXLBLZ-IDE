@@ -227,9 +227,11 @@ remaining artifacts waiting, and reconnecting resumes from them.
 The redesign separates wiring, Wrapper control and per-Pattern exceptions.
 The [mock-up](wrappers-inputs-rethink.html) governs layout and wording.
 
-**Inputs.** One chip per pin. Add input offers only free analog pins. Selecting
-a chip opens pin, smoothing, fallback, invert and remove controls. Inputs are
-created here and do not assign Wrappers.
+**Inputs.** Chips appear in pin order, amber when in use and grey otherwise.
+Add input is present only when a pin is free and opens the free analog pin
+picker. Selecting a chip opens its pin, smoothing, fallback, invert and remove
+controls in place, with input-scoped validation and any available repair.
+Inputs are created here and do not assign Wrappers.
 
 **Wrappers.** All four rows are visible. Each row is one choice in aligned
 columns. Slow-mo and Dreamy offer Off, Slider or one pin in pin order.
@@ -239,10 +241,13 @@ Power limit offers Off or On above its existing settings. An input drives
 one Wrapper. Choosing an occupied input moves it in one update. The previous
 Wrapper returns to Slider for Slow-mo and Dreamy, or Off for Brightness.
 
-**Pattern bindings.** An independent section attaches a Pattern's own Control
-to one input. Keep the existing target kinds and fields. If that input also
-drives a Wrapper, this Pattern uses it for its own Control and the row says
-"no slow-mo", "no dreamy" or "no bright".
+**Pattern bindings.** The section after Wrappers attaches a Pattern's own
+Control to one input. It keeps the existing target kinds and fields and
+lets you move a binding by choosing another input in its row. To add a
+binding, choose an installed managed Pattern on the connected Controller.
+If the input also drives a Wrapper, this Pattern uses it for its own Control
+and the row says "no slow-mo", "no dreamy" or "no bright". Slow-mo and
+Dreamy remain applied with their sliders in that case.
 
 **Saved by PXLBLZ.** One progress line covers two groups, Patterns and Shows.
 There is no keep-up-to-date switch. The line reads "N of M up to date" at rest,

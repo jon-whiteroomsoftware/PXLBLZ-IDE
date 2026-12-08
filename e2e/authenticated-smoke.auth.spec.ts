@@ -1143,35 +1143,25 @@ test('edits and persists a Controller input use across responsive and keyboard f
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('studio/controllers/e2e-772-controller')
 
-  // The page is exactly Power, Inputs, and the artifact readout. Behaviour now
-  // lives on the input that drives it, and zones moved off this page (#775).
-  // These read the rendered names as plain strings rather than as locators for
-  // affordances that no longer exist, which the stale-locator gate would
-  // reasonably flag.
+  // The route reads in authoring order. Wiring stays separate from assigning
+  // the input to Brightness or to a Pattern Control.
   const profilePage = page.getByTestId('controller-profile-page')
   await expect(profilePage).toBeVisible()
   expect(await profilePage.getByRole('heading').allTextContents())
-    .toEqual(['Wrappers', 'Inputs', 'IO33', 'IO34', 'Last generated artifact'])
-
-  // The approved two-up trace is a rendered-geometry requirement. A class-name
-  // assertion passed while the real Studio pane still stacked both inputs.
-  const inputGeometry = await profilePage.locator('article').evaluateAll((cards) => cards.map((card) => {
-    // Multicolumn layout fragments block boxes. getBoundingClientRect() returns
-    // the union of those fragments and can misleadingly span both columns.
-    const bounds = card.getClientRects()[0] ?? card.getBoundingClientRect()
-    return { x: Math.round(bounds.x), y: Math.round(bounds.y), width: Math.round(bounds.width) }
-  }))
-  expect(inputGeometry).toHaveLength(2)
-  expect(Math.abs(inputGeometry[0].y - inputGeometry[1].y)).toBeLessThanOrEqual(2)
-  expect(inputGeometry[1].x).toBeGreaterThan(inputGeometry[0].x + inputGeometry[0].width)
+    .toEqual(['Inputs', 'Wrappers', 'Pattern bindings', 'Last generated artifact'])
+  const chip = (pin: string) => profilePage.getByRole('button', { name: pin, exact: true })
+  const front = (await chip('IO33').boundingBox())!
+  const back = (await chip('IO34').boundingBox())!
+  expect(front.y).toBe(back.y)
+  expect(back.x).toBeGreaterThan(front.x + front.width)
 
   // No control anywhere still presents a semantic annotation as behaviour.
   const selectLabels = await profilePage.locator('select')
     .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label') ?? ''))
   expect(selectLabels.filter((label) => label.endsWith(' role'))).toEqual([])
 
-  // An input driving nothing says so rather than showing an empty card.
-  await expect(page.getByText('Nothing yet').first()).toBeVisible()
+  // An unassigned chip is idle until a Wrapper or binding uses it.
+  await expect(chip('IO33')).toHaveAttribute('data-input-used', 'false')
 
   // Assigning brightness from the keyboard writes the real transform.
   const bright = (choice: string) => page.getByRole('radiogroup', { name: 'Brightness', exact: true })
@@ -1213,33 +1203,14 @@ test('edits and persists a Controller input use across responsive and keyboard f
   // Moving Brightness releases the previous pin.
   await bright('IO34').check()
   await expect(bright('IO33')).not.toBeChecked()
-  await expect(page.getByText('Nothing yet', { exact: true })).toBeVisible()
+  await expect(chip('IO33')).toHaveAttribute('data-input-used', 'false')
+  await expect(chip('IO34')).toHaveAttribute('data-input-used', 'true')
   await expect.poll(async () => (await brightnessTransform())?.transform)
     .toMatchObject({ enabled: true, inputId: 'pot1' })
 
   await page.reload()
   await expect(bright('IO34')).toBeChecked()
 
-  // The browser stays wide while the authoring pane narrows, matching a user
-  // dragging the adjacent pane splitter. Column count must follow this pane,
-  // not a viewport media query (#772).
-  const inputColumns = page.getByTestId('controller-profile-input-columns')
-  await expect.poll(
-    () => inputColumns.evaluate((node) => getComputedStyle(node).columnCount),
-    'Controller inputs should use two ragged columns when the center pane is wide',
-  ).toBe('2')
-  await profilePage.evaluate((node) => {
-    node.style.width = '600px'
-    node.style.flex = 'none'
-  })
-  await expect.poll(
-    () => inputColumns.evaluate((node) => getComputedStyle(node).columnCount),
-    'Controller inputs should collapse to one column when only the center pane narrows',
-  ).toBe('1')
-  await profilePage.evaluate((node) => {
-    node.style.removeProperty('width')
-    node.style.removeProperty('flex')
-  })
 
   await page.setViewportSize({ width: 390, height: 844 })
   await expect.poll(
@@ -1253,9 +1224,11 @@ test('edits and persists a Controller input use across responsive and keyboard f
   const limitPower = page.getByRole('radiogroup', { name: 'Power limit' }).getByRole('radio', { name: 'On', exact: true })
   await limitPower.scrollIntoViewIfNeeded()
   await expect(limitPower).toBeInViewport({ ratio: 1 })
-  const adjustFrontPot = page.getByRole('button', { name: 'Adjust IO33' })
+  const adjustFrontPot = chip('IO33')
   await adjustFrontPot.evaluate((button) => button.scrollIntoView({ block: 'center' }))
   await expect(adjustFrontPot).toBeInViewport({ ratio: 1 })
+  await adjustFrontPot.press('Space')
+  await expect(profilePage.getByRole('combobox', { name: / pin$/ })).toHaveAccessibleName('IO33 pin')
 })
 
 test('saved Pattern freshness follows the full profile through a real managed overwrite (#777)', async ({ page }) => {
@@ -1738,8 +1711,8 @@ test.describe('silent save-failure feedback (#810)', () => {
 
     await page.goto(`studio/controllers/${profile.id}`)
     await expect(page.getByTestId('controller-profile-page')).toBeVisible()
-    const noInputs = page.getByText('No hardware inputs are wired to this Controller profile yet.')
-    await expect(noInputs).toBeVisible()
+    const input = page.getByTestId('controller-profile-page').getByRole('button', { name: 'IO33', exact: true })
+    await expect(input).toHaveCount(0)
 
     let blockWrites = true
     await page.route('**/api/controllers/**', (route) => {
@@ -1749,10 +1722,11 @@ test.describe('silent save-failure feedback (#810)', () => {
 
     // The rollback keeps data integrity while the failure stops being silent.
     await page.getByRole('button', { name: 'Add input' }).click()
+    await page.getByRole('group', { name: 'Pin for the new input' }).getByRole('button', { name: 'IO33', exact: true }).click()
     const notice = page.getByTestId('controller-profile-save-failure')
     await expect(notice).toBeVisible()
     await expect(notice).toContainText("Couldn't save this Controller change. The edit was reverted.")
-    await expect(noInputs).toBeVisible()
+    await expect(input).toHaveCount(0)
 
     // Retry while still offline keeps the notice up.
     await notice.getByRole('button', { name: 'Retry save' }).click()
@@ -1762,7 +1736,7 @@ test.describe('silent save-failure feedback (#810)', () => {
     blockWrites = false
     await notice.getByRole('button', { name: 'Retry save' }).click()
     await expect(notice).not.toBeVisible()
-    await expect(noInputs).toHaveCount(0)
+    await expect(input).toBeVisible()
   })
 })
 
